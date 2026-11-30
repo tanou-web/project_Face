@@ -27,13 +27,14 @@ def get_user_organization(user):
     if not user or not user.is_authenticated:
         return None
     # 1. Vérifie si propriétaire direct d'une organisation active
-    owned = user.owned_organizations.filter(is_active=True).first()
-    if owned:
-        return owned
+    # Une organisation dont l'abonnement est expiré n'est plus résolue : le client perd l'accès de gestion.
+    for owned in user.owned_organizations.filter(is_active=True):
+        if owned.has_access:
+            return owned
     # 2. Vérifie via adhésion (membership) avec chargement optimisé de la relation (select_related)
-    membership = user.organization_memberships.filter(organization__is_active=True).select_related("organization").first()
-    if membership:
-        return membership.organization
+    for membership in user.organization_memberships.filter(organization__is_active=True).select_related("organization"):
+        if membership.organization.has_access:
+            return membership.organization
     return None
 
 

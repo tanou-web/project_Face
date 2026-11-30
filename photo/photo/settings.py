@@ -26,18 +26,23 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # ==============================================================================
 # La clé secrète doit impérativement être fournie par variable d'environnement en production.
 # La valeur par défaut 'django-insecure' est strictement réservée au développement local.
-SECRET_KEY = os.environ.get(
-    'DJANGO_SECRET_KEY',
-    'django-insecure-#w2pc%qmpt+x!zspx=$ipibul2j8x)+m-no*%%_5+%hsu78rsf'
-)
+SECRET_KEY = os.environ.get('DJANGO_SECRET_KEY', '')
 
 # En production sur Render, DJANGO_DEBUG doit être positionné à 'False'
 # pour éviter la fuite de données sensibles (traces d'appels, identifiants) en cas d'erreur 500.
-DEBUG = os.environ.get('DJANGO_DEBUG', 'True').lower() in ('true', '1', 'yes')
+DEBUG = os.environ.get('DJANGO_DEBUG', 'False').lower() in ('true', '1', 'yes')
 
 # ALLOWED_HOSTS restreint les noms d'hôtes HTTP acceptés afin de prévenir les attaques
 # par empoisonnement d'en-tête Host (Host Header Injection).
-ALLOWED_HOSTS = os.environ.get('DJANGO_ALLOWED_HOSTS', '*').split(',')
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = 'django-insecure-dev-only-key'  # développement local uniquement
+    else:
+        raise ImproperlyConfigured('DJANGO_SECRET_KEY est obligatoire quand DJANGO_DEBUG est désactivé.')
+
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get('DJANGO_ALLOWED_HOSTS', '*' if DEBUG else '').split(',') if h.strip()]
+if not DEBUG and (not ALLOWED_HOSTS or '*' in ALLOWED_HOSTS):
+    raise ImproperlyConfigured("DJANGO_ALLOWED_HOSTS doit lister explicitement les domaines en production.")
 
 # URL de base de l'application Web Frontend (React, Vue, Next.js, etc.)
 # Utilisée pour générer les liens d'invitation et d'activation WhatsApp/SMS.
@@ -312,7 +317,9 @@ REST_FRAMEWORK = {
         'user': '300/min',        # Limite confortable pour les utilisateurs authentifiés
         'auth': '10/min',         # Protection anti-brute-force stricte sur /auth/login/
         'face_upload': '20/min',   # Protection anti-surcharge CPU/GPU sur l'analyse de selfies
-        'admin_media': '60/min',   # Débit maîtrisé lors de l'envoi de lots de photos
+        'admin_media': '60/min',
+        'participant_recover': '5/min',  # Récupération de jeton par selfie (anti-force brute)
+        'download': '60/min',   # Débit maîtrisé lors de l'envoi de lots de photos
     },
 }
 
@@ -361,6 +368,25 @@ SIMPLE_JWT = {
 }
 
 # ==============================================================================
+# ABONNEMENTS SAAS ET RECONNAISSANCE FACIALE
+# ==============================================================================
+# Jours pendant lesquels les galeries/recherches restent consultables après la fin d'un abonnement.
+SUBSCRIPTION_PUBLIC_GRACE_DAYS = int(os.environ.get('SUBSCRIPTION_PUBLIC_GRACE_DAYS', '30'))
+FACE_MATCH_THRESHOLD = float(os.environ.get('FACE_MATCH_THRESHOLD', '0.40'))
+FACE_RECOVERY_THRESHOLD = float(os.environ.get('FACE_RECOVERY_THRESHOLD', '0.55'))
+# Nombre maximum de photos dans une archive ZIP (le ZIP est construit dans la requête).
+# Version du texte de consentement affiché au participant (à incrémenter à chaque changement validé par le juriste).
+CONSENT_TEXT_VERSION = os.environ.get('CONSENT_TEXT_VERSION', 'v1')
+# Jours après la date de l'événement avant archivage (compression + chiffrement) des empreintes.
+BIOMETRIC_RETENTION_DAYS = int(os.environ.get('BIOMETRIC_RETENTION_DAYS', '30'))
+# Jours après l'archivage avant qu'une décision (supprimer / exporter / prolonger) soit possible (~5 mois).
+ARCHIVE_REVIEW_DAYS = int(os.environ.get('ARCHIVE_REVIEW_DAYS', '150'))
+# Clé Fernet (32 octets base64). Générer : python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+# À SAUVEGARDER hors du serveur : sans elle, les archives sont illisibles.
+ARCHIVE_ENCRYPTION_KEY = os.environ.get('ARCHIVE_ENCRYPTION_KEY', '')
+DOWNLOAD_ZIP_MAX_PHOTOS = int(os.environ.get('DOWNLOAD_ZIP_MAX_PHOTOS', '30'))
+
+# ==============================================================================
 # TRAITEMENTS ASYNCHRONES CELERY (RECONNAISSANCE FACIALE)
 # ==============================================================================
 # L'extraction des visages et le calcul des similarités étant coûteux en CPU,
@@ -372,6 +398,12 @@ CELERY_ACCEPT_CONTENT = ['json']
 CELERY_TASK_SERIALIZER = 'json'
 CELERY_RESULT_SERIALIZER = 'json'
 CELERY_TASK_ALWAYS_EAGER = False
+CELERY_BEAT_SCHEDULE = {
+    'archive-and-review': {
+        'task': 'apps.faces.tasks.archive_and_review_task',
+        'schedule': 6 * 3600,  # toutes les 6 heures
+    },
+}
 
 # ==============================================================================
 # LOGGING STRUCTURÉ POUR LA PRODUCTION

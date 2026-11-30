@@ -75,6 +75,8 @@ class FaceUtilsTestCase(TestCase):
             match_status="pending"
         )
         FaceReference.objects.create(participant=participant, embedding=norm_vec)
+        from apps.participants.models import EventParticipation
+        EventParticipation.objects.create(participant=participant, event=event)
 
         # Lancer la tâche de matching
         res = match_participant_to_event(participant.id, event.slug)
@@ -114,6 +116,8 @@ class FaceUtilsTestCase(TestCase):
                 phone="+22670000001",
             )
             FaceReference.objects.create(participant=participant, embedding=[1.0] * 512)
+            from apps.participants.models import EventParticipation
+            EventParticipation.objects.create(participant=participant, event=event)
             face_results = [{"embedding": [1.0] * 512, "bbox": [1, 2, 3, 4]}]
 
             with patch("apps.faces.tasks.extract_embeddings_from_bytes", return_value=face_results):

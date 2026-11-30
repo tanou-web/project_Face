@@ -28,6 +28,7 @@ from apps.organizations.permissions import (
     IsOrganizationOwner,
 )
 from apps.organizations.serializers import (
+    OrganizationSubscriptionSerializer,
     AuthMeResponseSerializer,
     CreateClientAccountSerializer,
     CreateInvitationSerializer,
@@ -79,11 +80,20 @@ class AuthMeView(APIView):
         user_data = UserProfileSerializer(user).data
         org_data = OrganizationSummarySerializer(org).data if org else None
 
-        return Response({
+        payload = {
             "user": user_data,
             "organization": org_data,
             "role": role or ("superuser" if user.is_superuser else "guest"),
-        })
+        }
+        if not org:
+            # Le frontend peut ainsi afficher « abonnement expiré » plutôt qu'un compte vide.
+            lapsed = (
+                user.owned_organizations.first()
+                or getattr(user.organization_memberships.select_related("organization").first(), "organization", None)
+            )
+            if lapsed:
+                payload["lapsedOrganization"] = OrganizationSummarySerializer(lapsed).data
+        return Response(payload)
 
 
 class AdminCreateClientAccountView(APIView):
@@ -145,8 +155,13 @@ class AdminCreateClientAccountView(APIView):
                 "name": org_name,
                 "phone": data.get("ownerPhone", ""),
                 "is_active": True,
+                "plan_name": data.get("planName", "standard"),
+                "max_events": data.get("maxEvents"),
+                "max_photos": data.get("maxPhotos"),
             }
         )
+        if org_created and data.get("activeDays"):
+            org.activate_days(data["activeDays"])
 
         # 3. Création automatique de l'adhésion en tant que 'owner' pour le tableau d'équipe
         OrganizationMembership.objects.get_or_create(
@@ -174,6 +189,8 @@ class AdminCreateClientAccountView(APIView):
                 "id": org.id,
                 "name": org.name,
                 "slug": org.slug,
+                "subscriptionEndsAt": org.subscription_ends_at,
+                "daysRemaining": org.days_remaining,
             },
             "user": {
                 "id": user.id,
@@ -438,3 +455,59 @@ class CreateTeamInvitationView(APIView):
                 f"Cliquez ici pour activer votre compte : {full_url} (Valable 7 jours)."
             )
         }, status=status.HTTP_201_CREATED)
+
+
+def _org_admin_payload(org):
+    return {
+        "id": org.id,
+        "name": org.name,
+        "slug": org.slug,
+        "owner": org.owner.email,
+        "isActive": org.is_active,
+        "hasAccess": org.has_access,
+        "planName": org.plan_name,
+        "subscriptionEndsAt": org.subscription_ends_at,
+        "daysRemaining": org.days_remaining,
+        "maxEvents": org.max_events,
+        "maxPhotos": org.max_photos,
+        "eventsCount": org.events.count(),
+    }
+
+
+class AdminOrganizationListView(APIView):
+    """Tableau de bord plateforme : toutes les organisations clientes avec leur état d'abonnement."""
+    permission_classes = [IsAdminUser]
+
+    @extend_schema(tags=["Plateforme Admin"], summary="Lister les organisations clientes et leur abonnement", responses={200: OpenApiTypes.OBJECT})
+    def get(self, request):
+        orgs = Organization.objects.select_related("owner").order_by("subscription_ends_at", "name")
+        return Response([_org_admin_payload(o) for o in orgs])
+
+
+class AdminOrganizationSubscriptionView(APIView):
+    """Prolonger, suspendre ou régler les quotas d'une organisation (réservé à l'administrateur plateforme)."""
+    permission_classes = [IsAdminUser]
+
+    @extend_schema(
+        tags=["Plateforme Admin"],
+        summary="Gérer l'abonnement d'une organisation",
+        request=OrganizationSubscriptionSerializer,
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    def post(self, request, pk):
+        org = get_object_or_404(Organization, pk=pk)
+        serializer = OrganizationSubscriptionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        if "planName" in data:
+            org.plan_name = data["planName"]
+        if "maxEvents" in data:
+            org.max_events = data["maxEvents"]
+        if "maxPhotos" in data:
+            org.max_photos = data["maxPhotos"]
+        if "isActive" in data:
+            org.is_active = data["isActive"]
+        org.save()
+        if data.get("addDays"):
+            org.activate_days(data["addDays"])
+        return Response(_org_admin_payload(org))

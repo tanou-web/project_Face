@@ -4,7 +4,7 @@ from django.test import TestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
 from apps.events.models import Event
-from apps.participants.models import Participant, FaceReference, PhotoMatch
+from apps.participants.models import Participant, FaceReference, PhotoMatch, EventParticipation
 from apps.participants.utils import normalize_phone, validate_phone
 from apps.media.models import Photo
 
@@ -161,9 +161,11 @@ class ParticipantAPITestCase(TestCase):
         self.assertEqual(res_phone.status_code, 200)
         self.assertEqual(res_phone.json()["status"], "no_reference")
 
-        # 3. Passer en statut ready avec une photo matchée
+        # 3. Passer en statut ready avec une photo matchée (inscription à l'événement + empreinte)
         participant.match_status = "ready"
         participant.save()
+        FaceReference.objects.create(participant=participant, embedding=[1.0] * 512)
+        EventParticipation.objects.create(participant=participant, event=self.event, match_status="ready")
 
         photo = Photo.objects.create(
             event=self.event,
@@ -252,13 +254,15 @@ class ParticipantAPITestCase(TestCase):
         )
         # 1. Fichier corrompu / invalide
         corrupt_file = SimpleUploadedFile("selfie.jpg", b"fake image content not valid jpeg", content_type="image/jpeg")
-        res = self.client.post(f"/participants/{participant.id}/face-reference/", {"file": corrupt_file}, format="multipart")
+        url = f"/participants/{participant.id}/face-reference/?event={self.event.slug}"
+        token = {"HTTP_X_PARTICIPANT_TOKEN": participant.access_token}
+        res = self.client.post(url, {"file": corrupt_file, "consentBiometric": "true"}, format="multipart", **token)
         self.assertEqual(res.status_code, 400)
         self.assertIn("invalide", res.json().get("error", ""))
 
         # 2. Extension non autorisée
         bad_ext = SimpleUploadedFile("virus.exe", b"binary content", content_type="application/octet-stream")
-        res2 = self.client.post(f"/participants/{participant.id}/face-reference/", {"file": bad_ext}, format="multipart")
+        res2 = self.client.post(url, {"file": bad_ext, "consentBiometric": "true"}, format="multipart", **token)
         self.assertEqual(res2.status_code, 400)
 
     def test_phone_validation_rejects_invalid(self):

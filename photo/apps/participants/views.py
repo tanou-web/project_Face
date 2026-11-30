@@ -10,6 +10,8 @@ Ce module gère le cycle de vie complet des invités :
 
 import logging
 import secrets
+from django.conf import settings
+from django.utils import timezone
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -18,13 +20,13 @@ from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiTypes
 
-from apps.participants.models import Participant, FaceReference
+from apps.participants.models import generate_participant_token, Participant, FaceReference, EventParticipation, PhotoMatch, Consent, audit
 from apps.participants.serializers import ParticipantSerializer
 from apps.participants.utils import normalize_phone, validate_phone
 from apps.media.serializers import SingleFileUploadSerializer
 from apps.media.validators import validate_uploaded_image
 from apps.events.models import Event
-from apps.faces.utils import validate_selfie, extract_single_embedding
+from apps.faces.utils import validate_selfie, extract_single_embedding, cosine_similarity, RECOVERY_THRESHOLD
 from apps.faces.tasks import match_participant_to_event
 
 logger = logging.getLogger(__name__)
@@ -55,6 +57,39 @@ def _check_participant_ownership(request, participant: Participant) -> bool:
         return False
 
     return secrets.compare_digest(token, participant.access_token)
+
+
+def _truthy(value):
+    return str(value).strip().lower() in ("true", "1", "yes", "on")
+
+
+def _record_consents(participant, data):
+    """Enregistre les consentements acceptés (un seul actif par type) avec la version du texte."""
+    version = settings.CONSENT_TEXT_VERSION
+    accepted = {"biometric": True, "image": _truthy(data.get("consentImage")), "gallery": _truthy(data.get("consentGallery"))}
+    for kind, ok in accepted.items():
+        if not ok:
+            continue
+        if not Consent.objects.filter(participant=participant, kind=kind, text_version=version, withdrawn_at__isnull=True).exists():
+            Consent.objects.create(participant=participant, kind=kind, text_version=version)
+
+
+class ParticipantConsentsView(APIView):
+    """Historique des consentements du participant (lecture avec son jeton)."""
+    permission_classes = [AllowAny]
+
+    @extend_schema(tags=["Participants"], summary="Historique de mes consentements", responses={200: OpenApiTypes.OBJECT})
+    def get(self, request, pk):
+        participant = get_object_or_404(Participant, pk=pk)
+        if not _check_participant_ownership(request, participant):
+            return Response({"error": "Accès refusé."}, status=status.HTTP_403_FORBIDDEN)
+        return Response({
+            "currentTextVersion": settings.CONSENT_TEXT_VERSION,
+            "consents": [
+                {"kind": c.kind, "textVersion": c.text_version, "grantedAt": c.granted_at, "withdrawnAt": c.withdrawn_at}
+                for c in participant.consents.all()
+            ],
+        })
 
 
 class ParticipantView(APIView):
@@ -110,7 +145,15 @@ class ParticipantView(APIView):
             }
         )
 
-        # Si le participant existait déjà, mise à jour des noms si modifiés
+        # Participant déjà équipé d'une empreinte faciale : le numéro seul ne prouve pas l'identité.
+        # Ni jeton, ni modification : la personne doit utiliser son jeton déjà stocké, ou /participants/recover/.
+        if not created and FaceReference.objects.filter(participant=participant).exists():
+            return Response(
+                ParticipantSerializer(participant, context={"hide_token": True}).data,
+                status=status.HTTP_200_OK,
+            )
+
+        # Si le participant existait déjà (sans empreinte), mise à jour des noms si modifiés
         if not created:
             updated = False
             if first_name and participant.first_name != first_name:
@@ -185,6 +228,28 @@ class FaceReferenceView(APIView):
                 {"error": "Accès refusé. Token RGPD ou authentification admin requis."},
                 status=status.HTTP_403_FORBIDDEN
             )
+        # L'événement est obligatoire : un selfie n'est jamais comparé à tous les événements de la plateforme.
+        event_slug = request.query_params.get("event") or request.data.get("event")
+        if not event_slug:
+            return Response({"error": "Paramètre 'event' (slug de l'événement) obligatoire."}, status=status.HTTP_400_BAD_REQUEST)
+        event = Event.objects.filter(slug=event_slug, status="en_ligne").select_related("organization").first()
+        if not event or (event.organization and not event.organization.has_public_access):
+            return Response({"error": "Événement introuvable ou indisponible."}, status=status.HTTP_404_NOT_FOUND)
+
+        if hasattr(event, "archive") and event.archive.status == "archived":
+            return Response(
+                {"error": "Cet événement est archivé : la recherche par selfie n'est plus disponible."},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        # Consentement biométrique explicite et distinct : aucun scan sans lui (RG-09.2).
+        if not _truthy(request.data.get("consentBiometric")):
+            return Response(
+                {"error": "Le consentement au traitement du visage est obligatoire (consentBiometric=true).",
+                 "consentTextVersion": settings.CONSENT_TEXT_VERSION},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         file = request.FILES.get("file")
         if not file:
             return Response({"error": "Aucun fichier image fourni (champ 'file')."}, status=status.HTTP_400_BAD_REQUEST)
@@ -220,23 +285,19 @@ class FaceReferenceView(APIView):
         participant.match_status = "pending"
         participant.save()
 
-        # 6. Déclenchement de la comparaison asynchrone via Celery
-        event_slug = request.query_params.get("event") or request.data.get("event")
-        if event_slug:
-            # Matching ciblé sur l'événement actif
-            try:
-                match_participant_to_event.delay(participant.pk, event_slug)
-            except Exception as e:
-                logger.warning(f"Celery indisponible, exécution directe: {e}")
-                match_participant_to_event(participant.pk, event_slug)
-        else:
-            # Matching global sur tous les événements actifs
-            events = Event.objects.exclude(status="archive")
-            for ev in events:
-                try:
-                    match_participant_to_event.delay(participant.pk, ev.slug)
-                except Exception:
-                    match_participant_to_event(participant.pk, ev.slug)
+        _record_consents(participant, request.data)
+        audit("scan", participant.pk, event.pk)
+
+        # 6. Inscription à l'événement puis comparaison asynchrone via Celery
+        EventParticipation.objects.update_or_create(
+            participant=participant, event=event, defaults={"match_status": "pending"}
+        )
+        try:
+            match_participant_to_event.delay(participant.pk, event.slug)
+        except Exception as e:
+            # Pas de worker/broker : on ne bloque PAS la requête web avec le calcul IA. Le statut reste
+            # 'pending' et sera réconcilié par le prochain worker (voir /my-photos/).
+            logger.error(f"Celery indisponible, matching différé: {e}")
 
         return Response({"status": "processing"}, status=status.HTTP_202_ACCEPTED)
 
@@ -259,6 +320,11 @@ class FaceReferenceView(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
         FaceReference.objects.filter(participant=participant).delete()
+        Consent.objects.filter(participant=participant, kind="biometric", withdrawn_at__isnull=True).update(withdrawn_at=timezone.now())
+        audit("consent_withdrawn", participant.pk, detail="biometric: empreinte et correspondances supprimées")
+        # Retrait du consentement biométrique : on retire aussi les correspondances et les inscriptions
+        PhotoMatch.objects.filter(participant=participant).delete()
+        EventParticipation.objects.filter(participant=participant).delete()
         participant.match_status = "no_reference"
         participant.save()
         return Response({"message": "Référence faciale supprimée avec succès."}, status=status.HTTP_200_OK)
@@ -289,5 +355,56 @@ class ParticipantDeleteView(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
         # La suppression en cascade efface également FaceReference et PhotoMatch
+        audit("participant_deleted", participant.pk)
         participant.delete()
         return Response({"message": "Participant et données associées supprimés avec succès."}, status=status.HTTP_200_OK)
+
+
+class ParticipantRecoverView(APIView):
+    """
+    Récupération du jeton d'accès par selfie (sans SMS ni mot de passe).
+
+    Cas d'usage : le participant a changé de téléphone ou vidé son navigateur. Il envoie son numéro et
+    un selfie ; si le visage correspond à l'empreinte enregistrée (seuil strict), un NOUVEAU jeton est émis
+    et l'ancien est invalidé. Limite connue : une photo imprimée ou affichée de la personne pourrait tromper
+    ce contrôle tant que la détection de vivacité n'est pas en place — à ajouter avant l'ouverture publique.
+    """
+    permission_classes = [AllowAny]
+    parser_classes = [MultiPartParser, FormParser]
+    throttle_scope = 'participant_recover'
+
+    @extend_schema(
+        tags=["Participants"],
+        summary="Récupérer son jeton d'accès par selfie",
+        request=SingleFileUploadSerializer,
+        responses={200: ParticipantSerializer, 403: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        phone_result = validate_phone((request.data.get("phone") or "").strip())
+        file = request.FILES.get("file")
+        generic_error = Response({"error": "Vérification impossible."}, status=status.HTTP_403_FORBIDDEN)
+        if not phone_result["valid"] or not file:
+            return Response({"error": "Numéro et selfie (champ 'file') requis."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            validate_uploaded_image(file, max_mb=10)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        participant = Participant.objects.filter(phone=phone_result["phone"]).first()
+        reference = FaceReference.objects.filter(participant=participant).first() if participant else None
+        content = file.read()
+        embedding = extract_single_embedding(content)
+        del content
+        # Même réponse que le numéro soit inconnu ou le visage différent : pas d'énumération des numéros.
+        if reference is None or embedding is None:
+            return generic_error
+        import numpy as np
+        score = cosine_similarity(np.array(reference.embedding, dtype=np.float32), embedding)
+        if score < RECOVERY_THRESHOLD:
+            logger.warning("Récupération refusée pour participant=%s score=%.2f", participant.pk, score)
+            return generic_error
+
+        audit("token_recovered", participant.pk, detail=f"score={score:.2f}")
+        participant.access_token = generate_participant_token()
+        participant.save(update_fields=["access_token"])
+        return Response(ParticipantSerializer(participant).data, status=status.HTTP_200_OK)

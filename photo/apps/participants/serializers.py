@@ -24,6 +24,18 @@ class ParticipantSerializer(serializers.ModelSerializer):
         model = Participant
         fields = ["id", "firstName", "lastName", "phone", "matchStatus", "accessToken"]
 
+    def to_representation(self, instance):
+        """
+        Le jeton d'accès n'est jamais exposé pour un participant qui possède déjà une empreinte faciale
+        (sinon, connaître un numéro de téléphone suffirait pour voir les photos d'autrui).
+        Le contexte `hide_token=True` le retire et signale qu'une récupération par selfie est nécessaire.
+        """
+        data = super().to_representation(instance)
+        if self.context.get("hide_token"):
+            data["accessToken"] = None
+            data["requiresRecovery"] = True
+        return data
+
     def validate_phone(self, value):
         """
         Intercepte la saisie du numéro de téléphone pour la valider et la normaliser (+226...).

@@ -5,8 +5,13 @@ from .engine import get_face_app
 
 logger = logging.getLogger(__name__)
 
-# Seuil recommandé pour InsightFace buffalo_l
-MATCH_THRESHOLD = 0.40
+from django.conf import settings
+
+# Seuil de similarité cosinus pour retrouver un participant dans les photos (buffalo_l : 0.35-0.50 selon FAR/FRR visé).
+# À calibrer sur un jeu de test réel puis figer (variable d'environnement FACE_MATCH_THRESHOLD).
+MATCH_THRESHOLD = float(getattr(settings, "FACE_MATCH_THRESHOLD", 0.40))
+# Seuil plus strict pour récupérer son jeton d'accès par selfie (une erreur donne accès aux photos d'autrui).
+RECOVERY_THRESHOLD = float(getattr(settings, "FACE_RECOVERY_THRESHOLD", 0.55))
 
 def cosine_similarity(emb1: np.ndarray, emb2: np.ndarray) -> float:
     """

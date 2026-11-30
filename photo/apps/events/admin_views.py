@@ -251,6 +251,12 @@ class AdminEventsView(APIView):
                 status=status.HTTP_403_FORBIDDEN
             )
 
+        if org and org.max_events is not None and org.events.count() >= org.max_events:
+            return Response(
+                {"detail": f"Quota atteint : votre forfait autorise {org.max_events} événement(s)."},
+                status=status.HTTP_402_PAYMENT_REQUIRED,
+            )
+
         serializer = EventCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         # L'événement est automatiquement associé à l'organisation du créateur

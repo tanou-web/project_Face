@@ -16,13 +16,17 @@ User = get_user_model()
 
 
 class OrganizationSummarySerializer(serializers.ModelSerializer):
+    days_remaining = serializers.IntegerField(read_only=True, allow_null=True)
+
     """
     Sérialiseur concis présentant la fiche d'une organisation.
     Utilisé dans les réponses de profil pour identifier l'espace de travail actif du client.
     """
     class Meta:
         model = Organization
-        fields = ["id", "name", "slug", "description", "website", "phone", "is_active", "created_at"]
+        fields = ["id", "name", "slug", "description", "website", "phone", "is_active", "created_at",
+                  "plan_name", "subscription_ends_at", "days_remaining", "max_events", "max_photos"]
+        read_only_fields = fields
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
@@ -65,6 +69,19 @@ class CreateClientAccountSerializer(serializers.Serializer):
     ownerFirstName = serializers.CharField(max_length=150, required=False, default="", help_text="Prénom du client")
     ownerLastName = serializers.CharField(max_length=150, required=False, default="", help_text="Nom de famille du client")
     ownerPhone = serializers.CharField(max_length=35, required=False, default="", help_text="Numéro WhatsApp du client (+226...)")
+    activeDays = serializers.IntegerField(min_value=1, max_value=3650, required=False, help_text="Nombre de jours d'accès accordés (vide = illimité)")
+    planName = serializers.CharField(max_length=50, required=False, default="standard")
+    maxEvents = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    maxPhotos = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+
+
+class OrganizationSubscriptionSerializer(serializers.Serializer):
+    """Mise à jour d'abonnement par l'administrateur de la plateforme."""
+    addDays = serializers.IntegerField(min_value=1, max_value=3650, required=False, help_text="Ajoute ces jours à l'abonnement")
+    planName = serializers.CharField(max_length=50, required=False)
+    maxEvents = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    maxPhotos = serializers.IntegerField(min_value=1, required=False, allow_null=True)
+    isActive = serializers.BooleanField(required=False, help_text="Suspendre (false) ou réactiver (true) l'organisation")
 
 
 class CreateInvitationSerializer(serializers.Serializer):
