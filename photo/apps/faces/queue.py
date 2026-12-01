@@ -2,6 +2,7 @@
 Envoi de tâches asynchrones, indépendant du moteur :
 - TASK_BACKEND=celery (défaut) : Celery + Redis (Render, VPS...)
 - TASK_BACKEND=db              : table BackgroundJob lue par `manage.py run_jobs` (PythonAnywhere : pas de Redis)
+- TASK_BACKEND=eager           : exécution immédiate, DEBUG uniquement (poste de développement)
 """
 import logging
 from datetime import timedelta
@@ -26,7 +27,11 @@ def _registry():
 
 def enqueue(task, *args):
     """Planifie `task(*args)`. `task` est une tâche de apps.faces.tasks."""
-    if getattr(settings, "TASK_BACKEND", "celery") != "db":
+    backend = getattr(settings, "TASK_BACKEND", "celery")
+    if backend == "eager":
+        # Développement local : exécution immédiate dans la requête (aucun Redis ni worker à lancer).
+        return task(*args)
+    if backend != "db":
         return task.delay(*args)
     from .models import BackgroundJob
     name = task.__name__

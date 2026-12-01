@@ -4,7 +4,7 @@
 
 - **Compte payant obligatoire.** Les tâches « always-on » (le worker) et l'accès internet libre (téléchargement du modèle InsightFace, Cloudflare R2) ne sont pas disponibles en gratuit. Vérifiez RAM, CPU et disque sur la page tarifs avant de choisir.
 - **Pas de Redis ni de Celery.** Ce projet utilise donc `TASK_BACKEND=db` : les tâches (indexation des visages, matching) sont stockées en base et exécutées par `python manage.py run_jobs`, lancé en tâche always-on. Il n'y a rien d'autre à installer.
-- **Le modèle de reconnaissance est lourd** (InsightFace + onnxruntime, environ 300 Mo de modèle). Le scan d'un selfie s'exécute dans le processus web. **Testez la consommation mémoire et les temps de réponse** après le déploiement ; si PythonAnywhere ne suffit pas, passez à un VPS avec Redis et Celery (`TASK_BACKEND=celery`, voir `DEPLOIEMENT_RENDER.md` pour la configuration Celery).
+- **Le modèle de reconnaissance est lourd** (InsightFace + onnxruntime, environ 300 Mo de modèle). Le scan d'un selfie s'exécute dans le processus web. **Testez la consommation mémoire et les temps de réponse** après le déploiement ; si PythonAnywhere ne suffit pas, passez à un VPS avec Redis et Celery (`TASK_BACKEND=celery`, variables dans `RENDER_ENV_VARIABLES.md`).
 
 ## 1. Code et environnement (console Bash)
 

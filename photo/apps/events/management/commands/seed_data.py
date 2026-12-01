@@ -2,9 +2,10 @@
 Commande de gestion Django pour l'initialisation des données de démonstration (seed_data).
 
 Pourquoi cette commande est essentielle :
-Exécutée automatiquement à chaque build dans `build.sh` (Render et CI/CD), elle garantit
-qu'une base de données fraîchement déployée dispose immédiatement :
-1. D'un compte superadministrateur fonctionnel (`admin@clovis-dev.bf`) pour tester la connexion JWT.
+Réservée au DÉVELOPPEMENT LOCAL (refuse de s'exécuter si DJANGO_DEBUG est désactivé) : elle donne à
+un développeur frontend une base prête à l'emploi :
+1. D'un compte superadministrateur (`admin@example.com`) dont le mot de passe vient de SEED_ADMIN_PASSWORD
+   (ou est généré aléatoirement et affiché une seule fois).
 2. D'une organisation SaaS multi-tenant modèle (`Faso Business Club`).
 3. D'un événement vitrine complet en ligne (`La Nuit des Entrepreneurs`) avec description et thèmes graphiques.
 4. D'un participant de test avec numéro Burkinabè (+22670123456).
@@ -12,7 +13,11 @@ qu'une base de données fraîchement déployée dispose immédiatement :
 Toutes les opérations utilisent `get_or_create` pour être strictement idempotentes (aucun doublon lors des redéploiements).
 """
 
-from django.core.management.base import BaseCommand
+import os
+import secrets
+
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 from django.contrib.auth import get_user_model
 from apps.events.models import Event
 from apps.participants.models import Participant
@@ -25,21 +30,25 @@ class Command(BaseCommand):
     help = "Initialise des données de test (Événement La Nuit des Entrepreneurs, Admin, Participant)"
 
     def handle(self, *args, **options):
+        if not settings.DEBUG:
+            raise CommandError("seed_data est réservé au développement local (DJANGO_DEBUG=True). "
+                               "Ne jamais créer de comptes de démonstration en production.")
         # ----------------------------------------------------------------------
         # 1. Création idempotente du superadministrateur système
         # ----------------------------------------------------------------------
-        admin_email = "admin@clovis-dev.bf"
+        admin_email = os.environ.get("SEED_ADMIN_EMAIL", "admin@example.com")
         admin_user = User.objects.filter(email=admin_email).first()
         if not admin_user:
             admin_user = User.objects.filter(username="admin").first()
 
         if not admin_user:
+            admin_password = os.environ.get("SEED_ADMIN_PASSWORD") or secrets.token_urlsafe(12)
             admin_user = User.objects.create_superuser(
                 username="admin",
                 email=admin_email,
-                password="adminpassword123"
+                password=admin_password,
             )
-            self.stdout.write(self.style.SUCCESS(f"Superutilisateur créé : {admin_email} / adminpassword123"))
+            self.stdout.write(self.style.SUCCESS(f"Superutilisateur créé : {admin_email} / {admin_password}"))
         else:
             self.stdout.write(f"Superutilisateur existant : {admin_user.username}")
 

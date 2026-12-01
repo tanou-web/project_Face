@@ -1,4 +1,4 @@
-# 🔧 Variables d'Environnement Render
+# Variables d'Environnement Render
 
 ## Variables Obligatoires
 
@@ -77,7 +77,7 @@ Ou si le script est à la racine :
 
 ---
 
-## 🔐 Générer une SECRET_KEY Sécurisée
+## Générer une SECRET_KEY Sécurisée
 
 ```python
 python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
@@ -87,18 +87,18 @@ Copiez la clé générée et utilisez-la comme `DJANGO_SECRET_KEY`.
 
 ---
 
-## ✅ Vérification
+## Vérification
 
 Après configuration, vos endpoints doivent :
 
-1. ✅ Retourner des URLs en `https://` (pas `http://`)
-2. ✅ Servir les médias depuis `/media/`
-3. ✅ Permettre les connexions CORS depuis votre frontend
-4. ✅ Générer des liens d'invitation pointant vers `FRONTEND_URL`
+1. Retourner des URLs en `https://` (pas `http://`)
+2. Servir les médias depuis `/media/`
+3. Permettre les connexions CORS depuis votre frontend
+4. Générer des liens d'invitation pointant vers `FRONTEND_URL`
 
 ---
 
-## 🐛 Dépannage
+## Dépannage
 
 ### **Erreur : "DisallowedHost"**
 → Vérifiez `DJANGO_ALLOWED_HOSTS=photo-scan-api-9o78.onrender.com`
