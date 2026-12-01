@@ -23,7 +23,7 @@ from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiTypes
 from apps.participants.models import generate_participant_token, Participant, FaceReference, EventParticipation, PhotoMatch, Consent, audit
 from apps.participants.serializers import ParticipantSerializer
 from apps.participants.utils import normalize_phone, validate_phone
-from apps.media.serializers import SingleFileUploadSerializer
+from apps.media.serializers import SingleFileUploadSerializer, FaceReferenceUploadSerializer, RecoverTokenSerializer
 from apps.media.validators import validate_uploaded_image
 from apps.events.models import Event
 from apps.faces.utils import validate_selfie, extract_single_embedding, cosine_similarity, RECOVERY_THRESHOLD
@@ -196,7 +196,7 @@ class FaceReferenceView(APIView):
             "3. **Supprime immédiatement l'image brute (conformité RGPD)**.\n"
             "4. Déclenche le matching asynchrone sur l'événement (`?event={slug}`)."
         ),
-        request=SingleFileUploadSerializer,
+        request=FaceReferenceUploadSerializer,
         parameters=[
             OpenApiParameter(
                 name="X-Participant-Token",
@@ -209,14 +209,16 @@ class FaceReferenceView(APIView):
                 name="event",
                 type=OpenApiTypes.STR,
                 location=OpenApiParameter.QUERY,
-                required=False,
-                description="Slug de l'événement concerné pour le matching ciblé"
+                required=True,
+                description="Slug de l'événement (obligatoire) : le selfie n'est comparé qu'aux photos de cet événement"
             )
         ],
         responses={
             202: OpenApiTypes.OBJECT,
             400: OpenApiTypes.OBJECT,
             403: OpenApiTypes.OBJECT,
+            404: OpenApiTypes.OBJECT,
+            409: OpenApiTypes.OBJECT,
         }
     )
     def post(self, request, pk):
@@ -376,7 +378,8 @@ class ParticipantRecoverView(APIView):
     @extend_schema(
         tags=["Participants"],
         summary="Récupérer son jeton d'accès par selfie",
-        request=SingleFileUploadSerializer,
+        description="Pour un participant déjà scanné : `POST /participants/` ne renvoie plus son jeton. Il envoie son numéro et un selfie ; si le visage correspond (seuil strict), un nouveau jeton est émis et l'ancien est invalidé. Limité à 5 essais par minute.",
+        request=RecoverTokenSerializer,
         responses={200: ParticipantSerializer, 403: OpenApiTypes.OBJECT},
     )
     def post(self, request):

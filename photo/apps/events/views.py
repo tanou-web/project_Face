@@ -314,7 +314,7 @@ class MyPhotoDownloadView(APIView):
     permission_classes = [AllowAny]
     throttle_scope = "download"
 
-    @extend_schema(tags=["Participants"], summary="Télécharger une de mes photos (original)", responses={200: OpenApiTypes.BINARY})
+    @extend_schema(operation_id="events_my_photo_download", tags=["Participants"], summary="Télécharger une de mes photos (original)", responses={200: OpenApiTypes.BINARY})
     def get(self, request, slug, photo_id):
         event = _get_searchable_event(slug)
         participant = find_participant_for_photos(request)
@@ -335,7 +335,7 @@ class MyPhotosZipView(APIView):
     permission_classes = [AllowAny]
     throttle_scope = "download"
 
-    @extend_schema(tags=["Participants"], summary="Télécharger toutes mes photos (ZIP)", responses={200: OpenApiTypes.BINARY})
+    @extend_schema(operation_id="events_my_photos_zip", tags=["Participants"], summary="Télécharger toutes mes photos (ZIP)", responses={200: OpenApiTypes.BINARY})
     def get(self, request, slug):
         event = _get_searchable_event(slug)
         participant = find_participant_for_photos(request)
