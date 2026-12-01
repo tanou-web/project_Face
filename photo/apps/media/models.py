@@ -29,6 +29,22 @@ def archive_upload_path(instance, filename):
     return f"archives/org-{event.organization_id or 0}/event-{event.pk}/{uuid.uuid4().hex}.npz.enc"
 
 
+def video_upload_path(instance, filename):
+    return _tenant_path("videos", instance, filename)
+
+
+def validate_video_file(file_obj):
+    """Contrôle de l'aftermovie : extension MP4/WebM uniquement et taille plafonnée (VIDEO_MAX_MB)."""
+    from django.conf import settings
+    from django.core.exceptions import ValidationError
+    ext = os.path.splitext(file_obj.name)[1].lower()
+    if ext not in (".mp4", ".webm"):
+        raise ValidationError("Format vidéo non supporté : MP4 ou WebM uniquement.")
+    max_mb = getattr(settings, "VIDEO_MAX_MB", 300)
+    if file_obj.size > max_mb * 1024 * 1024:
+        raise ValidationError(f"Vidéo trop volumineuse (maximum {max_mb} Mo).")
+
+
 def photo_upload_path(instance, filename):
     return _tenant_path("photos", instance, filename)
 
@@ -101,7 +117,7 @@ class Video(models.Model):
     Relation 1-à-1 avec l'événement pour garantir une vidéo maîtresse unique par manifestation.
     """
     event = models.OneToOneField(Event, on_delete=models.CASCADE, related_name="video")
-    file = models.FileField(upload_to="videos/", help_text="Fichier vidéo MP4/WebM")
+    file = models.FileField(upload_to=video_upload_path, validators=[validate_video_file], help_text="Fichier vidéo MP4/WebM")
     title = models.CharField(max_length=200, help_text="Titre de la vidéo")
     duration = models.CharField(max_length=20, help_text="Durée lisible (ex: '3:45')")
     size_label = models.CharField(max_length=20, help_text="Taille lisible (ex: '45 Mo')")

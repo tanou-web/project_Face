@@ -18,7 +18,7 @@ from apps.organizations.permissions import get_user_organization
 from apps.faces import archive as arch
 from apps.faces.tasks import archive_and_review_task
 from apps.media.models import EventArchive
-from apps.participants.models import AuditLog, Consent, EventParticipation, FaceReference, Participant, PhotoMatch
+from apps.participants.models import LivenessChallenge, AuditLog, Consent, EventParticipation, FaceReference, Participant, PhotoMatch
 
 User = get_user_model()
 
@@ -376,3 +376,141 @@ class ConsentAndPurgeTests(TestCase):
             with override_settings(ARCHIVE_ENCRYPTION_KEY=Fernet.generate_key().decode()):
                 with self.assertRaises(arch.ArchiveError):
                     arch.restore_event(archive)
+
+
+class LivenessTests(TestCase):
+    """La vivacité repose sur un défi à usage unique + un changement d'orientation du visage."""
+    def setUp(self):
+        from apps.faces import utils
+        self.utils = utils
+        owner = User.objects.create_user("lo", "lo@x.bf", "pw12345678")
+        self.org = Organization.objects.create(name="Org L", owner=owner)
+        self.event = make_event("ev-l", self.org)
+        self.person = Participant.objects.create(first_name="L", last_name="V", phone="+22670000077")
+        self.token = {"HTTP_X_PARTICIPANT_TOKEN": self.person.access_token}
+
+    def _frames(self, front_yaw, turn_yaw, same=True):
+        emb = np.array(unit_vec(1, 0.2), dtype=np.float32)
+        other = np.array(unit_vec(0, 0, 1), dtype=np.float32)
+        frames = {b"front": {"embedding": emb, "yaw": front_yaw},
+                  b"turned": {"embedding": emb if same else other, "yaw": turn_yaw}}
+        return patch.object(self.utils, "_analyze_frame", side_effect=lambda b: frames.get(b))
+
+    def test_yaw_ratio_from_keypoints(self):
+        frontal = [(30, 40), (70, 40), (50, 55), (35, 70), (65, 70)]
+        turned_left = [(30, 40), (70, 40), (38, 55), (35, 70), (65, 70)]
+        self.assertAlmostEqual(self.utils.yaw_ratio(frontal), 0.0)
+        self.assertLess(self.utils.yaw_ratio(turned_left), -0.25)
+
+    def test_real_turn_passes_in_requested_direction_only(self):
+        with self._frames(0.02, -0.40):
+            self.assertTrue(self.utils.verify_liveness(b"front", b"turned", "left")["valid"])
+            self.assertFalse(self.utils.verify_liveness(b"front", b"turned", "right")["valid"])  # mauvaise direction
+
+    def test_flat_photo_fails(self):
+        with self._frames(0.02, 0.05):  # une photo ne change quasiment pas d'orientation
+            self.assertFalse(self.utils.verify_liveness(b"front", b"turned", "left")["valid"])
+        with self._frames(0.02, 0.05):
+            self.assertFalse(self.utils.verify_liveness(b"front", b"front", "left")["valid"])  # images identiques
+
+    def test_non_frontal_first_frame_and_different_person_fail(self):
+        with self._frames(0.35, -0.40):
+            self.assertFalse(self.utils.verify_liveness(b"front", b"turned", "left")["valid"])
+        with self._frames(0.02, -0.40, same=False):
+            self.assertFalse(self.utils.verify_liveness(b"front", b"turned", "left")["valid"])
+
+    def test_challenge_is_single_use_and_expires(self):
+        res = APIClient().post("/participants/liveness/challenge/")
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertIn(data["direction"], ("left", "right"))
+        self.assertEqual(LivenessChallenge.consume(data["challengeId"]), data["direction"])
+        self.assertIsNone(LivenessChallenge.consume(data["challengeId"]))  # déjà utilisé
+        expired = LivenessChallenge.issue()
+        LivenessChallenge.objects.filter(pk=expired.pk).update(expires_at=timezone.now() - timedelta(seconds=1))
+        self.assertIsNone(LivenessChallenge.consume(expired.token))
+        self.assertIsNone(LivenessChallenge.consume("inconnu"))
+
+    def _post_scan(self, challenge="x", with_turn=True, url=None):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from PIL import Image
+        import io
+        def img(color):
+            buf = io.BytesIO(); Image.new("RGB", (300, 300), color).save(buf, "JPEG"); return buf.getvalue()
+        data = {"file": SimpleUploadedFile("a.jpg", img("red"), content_type="image/jpeg"),
+                "consentBiometric": "true", "challengeId": challenge}
+        if with_turn:
+            data["turnFile"] = SimpleUploadedFile("b.jpg", img("blue"), content_type="image/jpeg")
+        return APIClient().post(url or f"/participants/{self.person.id}/face-reference/?event=ev-l", data, format="multipart", **self.token)
+
+    def test_scan_refuses_without_valid_challenge_or_turn_frame_or_when_liveness_fails(self):
+        base = {"apps.participants.views.validate_selfie": {"valid": True, "error": None}}
+        with patch("apps.participants.views.validate_selfie", return_value={"valid": True, "error": None}):
+            res = self._post_scan(challenge="inexistant")
+            self.assertEqual(res.status_code, 400)
+            self.assertEqual(res.json()["code"], "liveness_challenge_invalid")
+
+            ch = LivenessChallenge.issue()
+            res = self._post_scan(challenge=ch.token, with_turn=False)
+            self.assertEqual(res.json()["code"], "liveness_missing_frame")
+
+            ch = LivenessChallenge.issue()
+            with patch("apps.participants.views.verify_liveness", return_value={"valid": False, "error": "non"}):
+                res = self._post_scan(challenge=ch.token)
+            self.assertEqual(res.json()["code"], "liveness_failed")
+            self.assertFalse(FaceReference.objects.exists())
+            # le défi est consommé même en cas d'échec : pas de nouvel essai avec le même défi
+            self.assertEqual(self._post_scan(challenge=ch.token).json()["code"], "liveness_challenge_invalid")
+
+    def test_scan_succeeds_with_valid_liveness(self):
+        ch = LivenessChallenge.issue()
+        with patch("apps.participants.views.validate_selfie", return_value={"valid": True, "error": None}), \
+             patch("apps.participants.views.verify_liveness", return_value={"valid": True, "error": None}) as live, \
+             patch("apps.participants.views.extract_single_embedding", return_value=np.array(unit_vec(1), dtype=np.float32)), \
+             patch("apps.participants.views.match_participant_to_event.delay"):
+            res = self._post_scan(challenge=ch.token)
+        self.assertEqual(res.status_code, 202)
+        self.assertEqual(live.call_args.args[2], ch.direction)  # la direction vient du serveur, pas du client
+        self.assertTrue(FaceReference.objects.filter(participant=self.person).exists())
+
+    def test_token_recovery_requires_liveness(self):
+        FaceReference.objects.create(participant=self.person, embedding=unit_vec(1))
+        old_token = self.person.access_token
+        # sans défi valide : refusé AVANT toute comparaison faciale
+        res = self._post_scan(challenge="faux", url="/participants/recover/")
+        self.assertEqual(res.status_code, 400)
+        data = {"phone": "+22670000077"}
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        import io
+        from PIL import Image
+        buf = io.BytesIO(); Image.new("RGB", (300, 300), "red").save(buf, "JPEG")
+        ch = LivenessChallenge.issue()
+        payload = {"phone": "+22670000077", "challengeId": ch.token,
+                   "file": SimpleUploadedFile("a.jpg", buf.getvalue(), content_type="image/jpeg"),
+                   "turnFile": SimpleUploadedFile("b.jpg", buf.getvalue() + b"x", content_type="image/jpeg")}
+        with patch("apps.participants.views.verify_liveness", return_value={"valid": True, "error": None}), \
+             patch("apps.participants.views.extract_single_embedding", return_value=np.array(unit_vec(1), dtype=np.float32)):
+            res = APIClient().post("/participants/recover/", payload, format="multipart")
+        self.assertEqual(res.status_code, 200)
+        self.person.refresh_from_db()
+        self.assertNotEqual(self.person.access_token, old_token)
+        self.assertEqual(res.json()["accessToken"], self.person.access_token)
+
+
+class VideoTests(TestCase):
+    def test_video_path_is_tenant_scoped_and_validated(self):
+        from django.core.exceptions import ValidationError
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from apps.media.models import Video, video_upload_path, validate_video_file
+        owner = User.objects.create_user("vo", "vo@x.bf", "pw12345678")
+        org = Organization.objects.create(name="Org V", owner=owner)
+        event = make_event("ev-v", org)
+        path = video_upload_path(Video(event=event), "Mon Film.MP4")
+        self.assertTrue(path.startswith(f"videos/org-{org.id}/event-{event.pk}/"))
+        self.assertNotIn("Film", path)
+        validate_video_file(SimpleUploadedFile("a.mp4", b"x"))
+        with self.assertRaises(ValidationError):
+            validate_video_file(SimpleUploadedFile("a.exe", b"x"))
+        with override_settings(VIDEO_MAX_MB=0):
+            with self.assertRaises(ValidationError):
+                validate_video_file(SimpleUploadedFile("a.webm", b"x"))

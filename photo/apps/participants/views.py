@@ -20,13 +20,13 @@ from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiTypes
 
-from apps.participants.models import generate_participant_token, Participant, FaceReference, EventParticipation, PhotoMatch, Consent, audit
+from apps.participants.models import generate_participant_token, Participant, FaceReference, EventParticipation, PhotoMatch, Consent, LivenessChallenge, audit
 from apps.participants.serializers import ParticipantSerializer
 from apps.participants.utils import normalize_phone, validate_phone
 from apps.media.serializers import SingleFileUploadSerializer, FaceReferenceUploadSerializer, RecoverTokenSerializer
 from apps.media.validators import validate_uploaded_image
 from apps.events.models import Event
-from apps.faces.utils import validate_selfie, extract_single_embedding, cosine_similarity, RECOVERY_THRESHOLD
+from apps.faces.utils import validate_selfie, extract_single_embedding, cosine_similarity, RECOVERY_THRESHOLD, verify_liveness
 from apps.faces.tasks import match_participant_to_event
 
 logger = logging.getLogger(__name__)
@@ -57,6 +57,64 @@ def _check_participant_ownership(request, participant: Participant) -> bool:
         return False
 
     return secrets.compare_digest(token, participant.access_token)
+
+
+def _check_liveness(request, front_bytes):
+    """
+    Contrôle de vivacité obligatoire (settings.LIVENESS_REQUIRED). Retourne une Response d'erreur, ou None si OK.
+    Attend `challengeId` (défi à usage unique) et `turnFile` (image tournée dans la direction demandée).
+    Le défi est consommé même en cas d'échec : chaque tentative demande un nouveau défi.
+    """
+    if not settings.LIVENESS_REQUIRED:
+        return None
+    direction = LivenessChallenge.consume(request.data.get("challengeId"))
+    if direction is None:
+        return Response(
+            {"error": "Défi de vivacité invalide ou expiré. Demandez-en un nouveau.", "code": "liveness_challenge_invalid"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    turn_file = request.FILES.get("turnFile")
+    if not turn_file:
+        return Response({"error": "Image 'turnFile' manquante (visage tourné).", "code": "liveness_missing_frame"},
+                        status=status.HTTP_400_BAD_REQUEST)
+    try:
+        validate_uploaded_image(turn_file, max_mb=10)
+    except Exception as e:
+        return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+    result = verify_liveness(front_bytes, turn_file.read(), direction)
+    if not result["valid"]:
+        return Response({"error": result["error"], "code": "liveness_failed", "direction": direction},
+                        status=status.HTTP_400_BAD_REQUEST)
+    return None
+
+
+class LivenessChallengeView(APIView):
+    """Émet un défi de vivacité à usage unique (direction aléatoire, expire en 2 minutes)."""
+    permission_classes = [AllowAny]
+    throttle_scope = "liveness_challenge"
+
+    @extend_schema(
+        tags=["Participants"],
+        summary="Obtenir un défi de vivacité",
+        request=None,
+        description=(
+            "À appeler avant un scan ou une récupération de jeton. Retourne `challengeId` et `direction` "
+            "(`left` ou `right`). L'application demande une image de face (`file`) puis une image où la personne "
+            "a tourné la tête dans cette direction (`turnFile`), toutes deux NON miroitées. "
+            "Le défi est à usage unique et expire (`expiresIn` secondes)."
+        ),
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    def post(self, request):
+        challenge = LivenessChallenge.issue()
+        return Response({
+            "challengeId": challenge.token,
+            "direction": challenge.direction,
+            "expiresIn": settings.LIVENESS_CHALLENGE_TTL_SECONDS,
+            "instruction": "Prenez un selfie de face, puis tournez franchement la tête vers votre "
+                           + ("gauche" if challenge.direction == "left" else "droite")
+                           + " (côté gauche/droite de l'image non miroitée) et prenez une 2e photo.",
+        })
 
 
 def _truthy(value):
@@ -269,6 +327,11 @@ class FaceReferenceView(APIView):
         if not validation["valid"]:
             return Response({"error": validation["error"]}, status=status.HTTP_400_BAD_REQUEST)
 
+        # 1b. Vivacité : défi à usage unique (une photo de quelqu'un d'autre ne passe pas)
+        liveness_error = _check_liveness(request, content)
+        if liveness_error is not None:
+            return liveness_error
+
         # 2. Extraction du vecteur biométrique 512D par le modèle IA
         embedding = extract_single_embedding(content)
         if embedding is None:
@@ -396,6 +459,9 @@ class ParticipantRecoverView(APIView):
         participant = Participant.objects.filter(phone=phone_result["phone"]).first()
         reference = FaceReference.objects.filter(participant=participant).first() if participant else None
         content = file.read()
+        liveness_error = _check_liveness(request, content)
+        if liveness_error is not None:
+            return liveness_error
         embedding = extract_single_embedding(content)
         del content
         # Même réponse que le numéro soit inconnu ou le visage différent : pas d'énumération des numéros.

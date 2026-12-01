@@ -7,8 +7,12 @@ Ce module structure les données des invités aux événements :
 3. `PhotoMatch` : Table de liaison établissant les correspondances entre photos d'événements et participants.
 """
 
+import random
 import secrets
+from datetime import timedelta
+from django.conf import settings
 from django.db import models
+from django.utils import timezone
 from apps.events.models import Event
 from apps.media.models import Photo
 
@@ -177,3 +181,36 @@ class AuditLog(models.Model):
 
 def audit(action, participant_id=None, event_id=None, detail=""):
     AuditLog.objects.create(action=action, participant_id=participant_id, event_id=event_id, detail=detail[:300])
+
+
+class LivenessChallenge(models.Model):
+    """
+    Défi de vivacité à usage unique : « tournez la tête vers la gauche/droite ».
+    La direction est tirée au hasard côté serveur, le défi expire vite et ne peut être consommé qu'une fois :
+    une vidéo ou des photos préparées à l'avance ne peuvent donc pas le réussir.
+    """
+    DIRECTIONS = [("left", "Gauche"), ("right", "Droite")]
+    token = models.CharField(max_length=64, unique=True, db_index=True)
+    direction = models.CharField(max_length=5, choices=DIRECTIONS)
+    expires_at = models.DateTimeField()
+    used = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    @classmethod
+    def issue(cls):
+        ttl = getattr(settings, "LIVENESS_CHALLENGE_TTL_SECONDS", 120)
+        return cls.objects.create(
+            token=secrets.token_urlsafe(24),
+            direction=random.SystemRandom().choice(["left", "right"]),
+            expires_at=timezone.now() + timedelta(seconds=ttl),
+        )
+
+    @classmethod
+    def consume(cls, token):
+        """Consomme atomiquement le défi. Retourne sa direction, ou None s'il est inconnu, expiré ou déjà utilisé."""
+        if not token:
+            return None
+        updated = cls.objects.filter(token=token, used=False, expires_at__gt=timezone.now()).update(used=True)
+        if not updated:
+            return None
+        return cls.objects.get(token=token).direction

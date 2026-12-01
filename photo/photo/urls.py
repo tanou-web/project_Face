@@ -49,6 +49,7 @@ from apps.organizations.views import (
 )
 from apps.participants.views import (
     ParticipantRecoverView,
+    LivenessChallengeView,
     ParticipantConsentsView,
     ParticipantView,
     FaceReferenceView,
@@ -127,6 +128,7 @@ api_patterns = [
 
     # --- Participants & Conformité RGPD ---
     path("participants/", ParticipantView.as_view(), name="participants"),
+    path("participants/liveness/challenge/", LivenessChallengeView.as_view(), name="liveness-challenge"),
     path("participants/recover/", ParticipantRecoverView.as_view(), name="participant-recover"),
     path("participants/<int:pk>/face-reference/", FaceReferenceView.as_view(), name="face-reference"),
     path("participants/<int:pk>/consents/", ParticipantConsentsView.as_view(), name="participant-consents"),

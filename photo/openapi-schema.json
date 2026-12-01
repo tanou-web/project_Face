@@ -2726,6 +2726,38 @@
                 }
             }
         },
+        "/api/v1/participants/liveness/challenge/": {
+            "post": {
+                "operationId": "api_v1_participants_liveness_challenge_create",
+                "description": "À appeler avant un scan ou une récupération de jeton. Retourne `challengeId` et `direction` (`left` ou `right`). L'application demande une image de face (`file`) puis une image où la personne a tourné la tête dans cette direction (`turnFile`), toutes deux NON miroitées. Le défi est à usage unique et expire (`expiresIn` secondes).",
+                "summary": "Obtenir un défi de vivacité",
+                "tags": [
+                    "Participants"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    },
+                    {}
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
         "/api/v1/participants/recover/": {
             "post": {
                 "operationId": "api_v1_participants_recover_create",
@@ -3715,6 +3747,38 @@
                 }
             }
         },
+        "/participants/liveness/challenge/": {
+            "post": {
+                "operationId": "participants_liveness_challenge_create",
+                "description": "À appeler avant un scan ou une récupération de jeton. Retourne `challengeId` et `direction` (`left` ou `right`). L'application demande une image de face (`file`) puis une image où la personne a tourné la tête dans cette direction (`turnFile`), toutes deux NON miroitées. Le défi est à usage unique et expire (`expiresIn` secondes).",
+                "summary": "Obtenir un défi de vivacité",
+                "tags": [
+                    "Participants"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    },
+                    {}
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
         "/participants/recover/": {
             "post": {
                 "operationId": "participants_recover_create",
@@ -4331,11 +4395,23 @@
                     "consentGallery": {
                         "type": "boolean",
                         "description": "Optionnel : publication en galerie"
+                    },
+                    "challengeId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Identifiant du défi de vivacité (POST /participants/liveness/challenge/)"
+                    },
+                    "turnFile": {
+                        "type": "string",
+                        "format": "binary",
+                        "description": "2e image : visage tourné dans la direction demandée par le défi (image non miroitée)"
                     }
                 },
                 "required": [
+                    "challengeId",
                     "consentBiometric",
-                    "file"
+                    "file",
+                    "turnFile"
                 ]
             },
             "MultiFileUploadRequest": {
@@ -4703,12 +4779,24 @@
                     "file": {
                         "type": "string",
                         "format": "binary",
-                        "description": "Selfie de vérification"
+                        "description": "Selfie de vérification, de face"
+                    },
+                    "challengeId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Identifiant du défi de vivacité"
+                    },
+                    "turnFile": {
+                        "type": "string",
+                        "format": "binary",
+                        "description": "2e image : visage tourné dans la direction demandée (image non miroitée)"
                     }
                 },
                 "required": [
+                    "challengeId",
                     "file",
-                    "phone"
+                    "phone",
+                    "turnFile"
                 ]
             },
             "RoleEnum": {

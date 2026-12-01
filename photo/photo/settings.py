@@ -318,6 +318,7 @@ REST_FRAMEWORK = {
         'auth': '10/min',         # Protection anti-brute-force stricte sur /auth/login/
         'face_upload': '20/min',   # Protection anti-surcharge CPU/GPU sur l'analyse de selfies
         'admin_media': '60/min',
+        'liveness_challenge': '30/min',
         'participant_recover': '5/min',  # Récupération de jeton par selfie (anti-force brute)
         'download': '60/min',   # Débit maîtrisé lors de l'envoi de lots de photos
     },
@@ -374,6 +375,11 @@ SIMPLE_JWT = {
 SUBSCRIPTION_PUBLIC_GRACE_DAYS = int(os.environ.get('SUBSCRIPTION_PUBLIC_GRACE_DAYS', '30'))
 FACE_MATCH_THRESHOLD = float(os.environ.get('FACE_MATCH_THRESHOLD', '0.40'))
 FACE_RECOVERY_THRESHOLD = float(os.environ.get('FACE_RECOVERY_THRESHOLD', '0.55'))
+# Détection de vivacité (défi « tournez la tête »). Désactivable uniquement pour des tests.
+LIVENESS_REQUIRED = os.environ.get('LIVENESS_REQUIRED', 'True').lower() in ('true', '1', 'yes')
+LIVENESS_CHALLENGE_TTL_SECONDS = int(os.environ.get('LIVENESS_CHALLENGE_TTL_SECONDS', '120'))
+# Taille maximale de l'aftermovie (Mo).
+VIDEO_MAX_MB = int(os.environ.get('VIDEO_MAX_MB', '300'))
 # Nombre maximum de photos dans une archive ZIP (le ZIP est construit dans la requête).
 # Version du texte de consentement affiché au participant (à incrémenter à chaque changement validé par le juriste).
 CONSENT_TEXT_VERSION = os.environ.get('CONSENT_TEXT_VERSION', 'v1')
