@@ -17,7 +17,7 @@ class EventsAPITestCase(TestCase):
         self.client = APIClient()
         self.admin_user = User.objects.create_superuser(
             username="admin_test",
-            email="admin@clovis-dev.bf",
+            email="admin@example.test",
             password="adminpassword123"
         )
         self.event = Event.objects.create(
@@ -75,7 +75,7 @@ class EventsAPITestCase(TestCase):
     def test_admin_jwt_auth_with_email_and_stats(self):
         # 1. Login JWT avec email (spécification stricte: {"email": "...", "password": "..."})
         login_res = self.client.post("/auth/login/", {
-            "email": "admin@clovis-dev.bf",
+            "email": "admin@example.test",
             "password": "adminpassword123"
         })
         self.assertEqual(login_res.status_code, 200)

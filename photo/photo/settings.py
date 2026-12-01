@@ -410,8 +410,11 @@ DOWNLOAD_ZIP_MAX_PHOTOS = int(os.environ.get('DOWNLOAD_ZIP_MAX_PHOTOS', '30'))
 # L'extraction des visages et le calcul des similarités étant coûteux en CPU,
 # ces traitements sont délégués à des files d'attente (broker Redis) consommées par des workers.
 # CELERY_TASK_ALWAYS_EAGER est à False pour garantir un traitement non-bloquant en production.
-# 'celery' (Redis, par défaut) ou 'db' (file en base lue par `manage.py run_jobs`, pour PythonAnywhere).
+# 'celery' (Redis, par défaut), 'db' (file en base lue par `manage.py run_jobs`, PythonAnywhere)
+# ou 'eager' (exécution immédiate, développement local uniquement).
 TASK_BACKEND = os.environ.get('TASK_BACKEND', 'celery').lower()
+if TASK_BACKEND == 'eager' and not DEBUG:
+    raise ImproperlyConfigured("TASK_BACKEND=eager est réservé au développement (DJANGO_DEBUG=True).")
 CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', 'redis://localhost:6379/0')
 CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', CELERY_BROKER_URL)
 CELERY_ACCEPT_CONTENT = ['json']

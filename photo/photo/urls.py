@@ -70,7 +70,7 @@ from apps.media.views import (
 @extend_schema(
     tags=["Authentification"],
     summary="Connexion JWT (email ou username)",
-    description="Authentifie un administrateur à l'aide de son email (ex: admin@clovis-dev.bf) et retourne les tokens access & refresh."
+    description="Authentifie un administrateur à l'aide de son email (ex: admin@example.com) et retourne les tokens access & refresh."
 )
 class LoginView(TokenObtainPairView):
     """

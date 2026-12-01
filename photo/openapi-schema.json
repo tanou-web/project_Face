@@ -1797,7 +1797,7 @@
         "/api/v1/auth/login/": {
             "post": {
                 "operationId": "api_v1_auth_login_create",
-                "description": "Authentifie un administrateur à l'aide de son email (ex: admin@clovis-dev.bf) et retourne les tokens access & refresh.",
+                "description": "Authentifie un administrateur à l'aide de son email (ex: admin@example.com) et retourne les tokens access & refresh.",
                 "summary": "Connexion JWT (email ou username)",
                 "tags": [
                     "Authentification"
@@ -2818,7 +2818,7 @@
         "/auth/login/": {
             "post": {
                 "operationId": "auth_login_create",
-                "description": "Authentifie un administrateur à l'aide de son email (ex: admin@clovis-dev.bf) et retourne les tokens access & refresh.",
+                "description": "Authentifie un administrateur à l'aide de son email (ex: admin@example.com) et retourne les tokens access & refresh.",
                 "summary": "Connexion JWT (email ou username)",
                 "tags": [
                     "Authentification"
