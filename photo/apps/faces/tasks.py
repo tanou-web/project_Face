@@ -4,6 +4,7 @@ from celery import shared_task
 from django.db import transaction
 from apps.participants.models import Participant, FaceReference, PhotoMatch, EventParticipation
 from apps.media.models import FaceIndex, Photo
+from .queue import enqueue
 from .utils import MATCH_THRESHOLD, extract_embeddings_from_bytes
 
 logger = logging.getLogger(__name__)
@@ -37,7 +38,7 @@ def index_event_photos(event_slug: str, photo_ids: list[int]):
         participant__face_reference__isnull=False,
     ).values_list("participant_id", flat=True)
     for participant_id in participant_ids:
-        match_participant_to_event.delay(participant_id, event_slug)
+        enqueue(match_participant_to_event, participant_id, event_slug)
 
     logger.info(
         "Indexation faciale terminée: événement=%s photos=%s",

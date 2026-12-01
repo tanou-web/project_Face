@@ -26,6 +26,7 @@ from apps.events.models import Event
 from apps.media.models import Photo
 from apps.media.serializers import MultiFileUploadSerializer, PhotoPatchSerializer, AdminPhotoListSerializer
 from apps.media.validators import validate_uploaded_image
+from apps.faces.queue import enqueue
 from apps.faces.tasks import index_event_photos
 from apps.organizations.permissions import IsOrganizationMember, get_user_organization
 
@@ -174,7 +175,7 @@ class AdminMediaUploadView(APIView):
 
         if processed_photo_ids:
             try:
-                index_event_photos.delay(event.slug, processed_photo_ids)
+                enqueue(index_event_photos, event.slug, processed_photo_ids)
             except Exception:
                 logger.exception(
                     "Photos %s enregistrées, mais impossible de mettre leur indexation en file.",

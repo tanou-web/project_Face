@@ -21,6 +21,18 @@ from django.core.exceptions import ImproperlyConfigured
 # L'utilisation de resolve() garantit un chemin absolu multiplateforme (Windows/Linux).
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Fichier `.env` optionnel (à la racine de photo/, hors dépôt) : partagé par le site web, la tâche
+# permanente et les consoles — utile sur PythonAnywhere où il n'y a pas de variables d'environnement
+# communes. Les vraies variables d'environnement restent prioritaires.
+_env_file = BASE_DIR / '.env'
+if _env_file.exists():
+    for _line in _env_file.read_text(encoding='utf-8').splitlines():
+        _line = _line.strip()
+        if not _line or _line.startswith('#') or '=' not in _line:
+            continue
+        _key, _, _value = _line.partition('=')
+        os.environ.setdefault(_key.strip(), _value.strip().strip('"\''))
+
 # ==============================================================================
 # SÉCURITÉ & ENVIRONNEMENT
 # ==============================================================================
@@ -398,6 +410,8 @@ DOWNLOAD_ZIP_MAX_PHOTOS = int(os.environ.get('DOWNLOAD_ZIP_MAX_PHOTOS', '30'))
 # L'extraction des visages et le calcul des similarités étant coûteux en CPU,
 # ces traitements sont délégués à des files d'attente (broker Redis) consommées par des workers.
 # CELERY_TASK_ALWAYS_EAGER est à False pour garantir un traitement non-bloquant en production.
+# 'celery' (Redis, par défaut) ou 'db' (file en base lue par `manage.py run_jobs`, pour PythonAnywhere).
+TASK_BACKEND = os.environ.get('TASK_BACKEND', 'celery').lower()
 CELERY_BROKER_URL = os.environ.get('CELERY_BROKER_URL', 'redis://localhost:6379/0')
 CELERY_RESULT_BACKEND = os.environ.get('CELERY_RESULT_BACKEND', CELERY_BROKER_URL)
 CELERY_ACCEPT_CONTENT = ['json']

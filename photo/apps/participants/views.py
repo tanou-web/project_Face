@@ -27,6 +27,7 @@ from apps.media.serializers import SingleFileUploadSerializer, FaceReferenceUplo
 from apps.media.validators import validate_uploaded_image
 from apps.events.models import Event
 from apps.faces.utils import validate_selfie, extract_single_embedding, cosine_similarity, RECOVERY_THRESHOLD, verify_liveness
+from apps.faces.queue import enqueue
 from apps.faces.tasks import match_participant_to_event
 
 logger = logging.getLogger(__name__)
@@ -358,7 +359,7 @@ class FaceReferenceView(APIView):
             participant=participant, event=event, defaults={"match_status": "pending"}
         )
         try:
-            match_participant_to_event.delay(participant.pk, event.slug)
+            enqueue(match_participant_to_event, participant.pk, event.slug)
         except Exception as e:
             # Pas de worker/broker : on ne bloque PAS la requête web avec le calcul IA. Le statut reste
             # 'pending' et sera réconcilié par le prochain worker (voir /my-photos/).

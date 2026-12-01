@@ -31,6 +31,7 @@ from apps.media.serializers import MyPhotosResponseSerializer
 from apps.participants.models import Participant, FaceReference, PhotoMatch, EventParticipation
 from apps.organizations.models import Organization
 from apps.participants.utils import normalize_phone
+from apps.faces.queue import enqueue
 from apps.faces.tasks import match_participant_to_event
 
 logger = logging.getLogger(__name__)
@@ -269,7 +270,7 @@ class MyPhotosView(APIView):
         if participation.match_status == "pending":
             # Re-planifie le calcul (au cas où le worker était indisponible) sans jamais l'exécuter dans la requête web
             try:
-                match_participant_to_event.delay(participant.id, event.slug)
+                enqueue(match_participant_to_event, participant.id, event.slug)
             except Exception as e:
                 logger.error(f"Matching non planifiable (Celery/Redis indisponible): {e}")
             return Response({"status": "pending", "photos": []})

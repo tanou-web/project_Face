@@ -514,3 +514,63 @@ class VideoTests(TestCase):
         with override_settings(VIDEO_MAX_MB=0):
             with self.assertRaises(ValidationError):
                 validate_video_file(SimpleUploadedFile("a.webm", b"x"))
+
+
+class DatabaseJobQueueTests(TestCase):
+    """File de tâches en base (TASK_BACKEND=db) : alternative à Celery pour PythonAnywhere."""
+    def test_enqueue_dedupes_and_worker_runs_jobs(self):
+        from apps.faces import queue
+        from apps.faces.models import BackgroundJob
+        from apps.faces.tasks import match_participant_to_event
+        calls = []
+        with override_settings(TASK_BACKEND="db"):
+            queue.enqueue(match_participant_to_event, 1, "ev")
+            queue.enqueue(match_participant_to_event, 1, "ev")  # doublon ignoré
+            self.assertEqual(BackgroundJob.objects.count(), 1)
+            registry = {"match_participant_to_event": lambda *args: calls.append(args)}
+            with patch.object(queue, "_registry", return_value=registry):
+                job = queue.run_next_job()
+                self.assertEqual(job.status, "done")
+                self.assertEqual(calls, [(1, "ev")])
+                self.assertIsNone(queue.run_next_job())
+
+    def test_failure_is_retried_then_marked_failed(self):
+        from apps.faces import queue
+        from apps.faces.models import BackgroundJob
+        job = BackgroundJob.objects.create(task="boom", args=[], run_after=timezone.now())
+        def boom(*a):
+            raise RuntimeError("panne")
+        with patch.object(queue, "_registry", return_value={"boom": boom}):
+            queue.run_next_job()
+            job.refresh_from_db()
+            self.assertEqual((job.status, job.attempts), ("pending", 1))
+            self.assertGreater(job.run_after, timezone.now())  # reporté (backoff)
+            for _ in range(2):
+                BackgroundJob.objects.filter(pk=job.pk).update(run_after=timezone.now())
+                queue.run_next_job()
+        job.refresh_from_db()
+        self.assertEqual(job.status, "failed")
+        self.assertIn("panne", job.last_error)
+
+    def test_stale_running_jobs_are_recovered(self):
+        from apps.faces import queue
+        from apps.faces.models import BackgroundJob
+        job = BackgroundJob.objects.create(
+            task="x", run_after=timezone.now(), status="running", started_at=timezone.now() - timedelta(hours=1))
+        self.assertEqual(queue.recover_stale_jobs(), 1)
+        job.refresh_from_db()
+        self.assertEqual(job.status, "pending")
+
+    def test_upload_path_uses_db_queue_without_redis(self):
+        from apps.faces.models import BackgroundJob
+        owner = User.objects.create_user("q", "q@x.bf", "pw12345678")
+        org = Organization.objects.create(name="Org Q", owner=owner)
+        person = Participant.objects.create(first_name="a", last_name="b", phone="+22670000055")
+        event = make_event("ev-q", org)
+        EventParticipation.objects.create(participant=person, event=event)
+        FaceReference.objects.create(participant=person, embedding=unit_vec(1))
+        from apps.faces.tasks import index_event_photos
+        with override_settings(TASK_BACKEND="db"):
+            index_event_photos("ev-q", [])
+        job = BackgroundJob.objects.get()
+        self.assertEqual((job.task, job.args), ("match_participant_to_event", [person.pk, "ev-q"]))
