@@ -34,10 +34,10 @@ loglevel = "info"
 bind = f"0.0.0.0:{os.getenv('PORT', '10000')}"
 
 # Pre-load de l'application (partage du modèle InsightFace entre workers)
-# ⚠️ DÉSACTIVÉ sur Render Free car 1 seul worker
+# DÉSACTIVÉ sur Render Free car 1 seul worker
 preload_app = False
 
 # Gestion du signal de terminaison gracieuse
 graceful_timeout = 30
 
-print(f"🚀 Gunicorn configuré : {workers} worker(s), timeout={timeout}s")
+print(f"Gunicorn configuré : {workers} worker(s), timeout={timeout}s")

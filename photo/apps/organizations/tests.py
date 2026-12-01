@@ -574,3 +574,31 @@ class DatabaseJobQueueTests(TestCase):
             index_event_photos("ev-q", [])
         job = BackgroundJob.objects.get()
         self.assertEqual((job.task, job.args), ("match_participant_to_event", [person.pk, "ev-q"]))
+
+
+class DevToolingTests(TestCase):
+    def test_seed_data_refuses_outside_debug(self):
+        from django.core.management import call_command
+        from django.core.management.base import CommandError
+        with override_settings(DEBUG=False):
+            with self.assertRaises(CommandError):
+                call_command("seed_data")
+        self.assertFalse(User.objects.exists())
+
+    def test_seed_data_uses_env_password_in_debug(self):
+        from django.core.management import call_command
+        import io, os
+        with override_settings(DEBUG=True), patch.dict(os.environ, {"SEED_ADMIN_PASSWORD": "pw-test-123"}):
+            call_command("seed_data", stdout=io.StringIO())
+        admin = User.objects.get(email="admin@example.com")
+        self.assertTrue(admin.check_password("pw-test-123"))
+        self.assertTrue(admin.is_superuser)
+
+    def test_eager_backend_runs_task_immediately(self):
+        from apps.faces import queue
+        calls = []
+        def fake_task(*args):
+            calls.append(args)
+        with override_settings(TASK_BACKEND="eager"):
+            queue.enqueue(fake_task, 1, "ev")
+        self.assertEqual(calls, [(1, "ev")])

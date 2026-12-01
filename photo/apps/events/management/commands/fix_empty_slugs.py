@@ -20,10 +20,10 @@ class Command(BaseCommand):
         count = empty_slug_events.count()
         
         if count == 0:
-            self.stdout.write(self.style.SUCCESS("✅ Aucun événement avec slug vide trouvé"))
+            self.stdout.write(self.style.SUCCESS("Aucun événement avec slug vide trouvé"))
             return
         
-        self.stdout.write(f"🔍 Trouvé {count} événement(s) avec slug vide")
+        self.stdout.write(f"Trouvé {count} événement(s) avec slug vide")
         
         fixed = 0
         for event in empty_slug_events:
@@ -54,11 +54,11 @@ class Command(BaseCommand):
             
             self.stdout.write(
                 self.style.SUCCESS(
-                    f"✅ Événement '{event.name}' (ID: {event.id}): '{old_slug or '(vide)'}' → '{slug}'"
+                    f"Événement '{event.name}' (ID: {event.id}): '{old_slug or '(vide)'}' → '{slug}'"
                 )
             )
             fixed += 1
         
         self.stdout.write(
-            self.style.SUCCESS(f"\n🎉 {fixed} événement(s) corrigé(s) avec succès !")
+            self.style.SUCCESS(f"\n{fixed} événement(s) corrigé(s) avec succès !")
         )
