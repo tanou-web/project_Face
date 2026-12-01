@@ -26,6 +26,7 @@ from apps.events.models import Event
 from apps.media.models import Photo
 from apps.media.serializers import MultiFileUploadSerializer, PhotoPatchSerializer, AdminPhotoListSerializer
 from apps.media.validators import validate_uploaded_image
+from apps.faces.queue import enqueue
 from apps.faces.tasks import index_event_photos
 from apps.organizations.permissions import IsOrganizationMember, get_user_organization
 
@@ -124,6 +125,16 @@ class AdminMediaUploadView(APIView):
         else:
             default_is_public = True
 
+        # Quota de photos du forfait
+        org = event.organization
+        if org and org.max_photos is not None:
+            used = Photo.objects.filter(event__organization=org).count()
+            if used + len(files) > org.max_photos:
+                return Response(
+                    {"detail": f"Quota de photos dépassé ({used}/{org.max_photos}). Contactez le support pour changer de forfait."},
+                    status=status.HTTP_402_PAYMENT_REQUIRED,
+                )
+
         processed_count = 0
         processed_photo_ids = []
         upload_errors = []
@@ -164,7 +175,7 @@ class AdminMediaUploadView(APIView):
 
         if processed_photo_ids:
             try:
-                index_event_photos.delay(event.slug, processed_photo_ids)
+                enqueue(index_event_photos, event.slug, processed_photo_ids)
             except Exception:
                 logger.exception(
                     "Photos %s enregistrées, mais impossible de mettre leur indexation en file.",
@@ -288,3 +299,96 @@ class AdminMediaDeleteView(APIView):
         # Suppression en base (entraîne en cascade la suppression des FaceIndex et PhotoMatch)
         photo.delete()
         return Response({"message": "Photo supprimée avec succès."}, status=status.HTTP_200_OK)
+
+
+# ==============================================================================
+# ARCHIVES (administrateur plateforme)
+# ==============================================================================
+from django.http import FileResponse
+from rest_framework.permissions import IsAdminUser
+from apps.media.models import EventArchive
+from apps.faces import archive as archive_service
+
+
+def _archive_payload(a):
+    org = a.event.organization
+    return {
+        "id": a.id,
+        "event": a.event.slug,
+        "organization": org.name if org else None,
+        "organizationHasAccess": org.has_access if org else False,
+        "status": a.status,
+        "faceCount": a.face_count,
+        "sizeBytes": a.size_bytes,
+        "rawSizeBytes": a.raw_size_bytes,
+        "archivedAt": a.archived_at,
+        "reviewAt": a.review_at,
+        "reviewDue": a.review_due,
+        "paidUntil": a.paid_until,
+        "hold": a.hold,
+        "deleteBlockedReason": a.delete_block_reason(),
+    }
+
+
+class AdminArchiveListView(APIView):
+    """Liste des archives avec leur état de décision (filtres : ?status=archived&due=1)."""
+    permission_classes = [IsAdminUser]
+
+    @extend_schema(tags=["Plateforme Admin"], summary="Lister les archives d'événements", responses={200: OpenApiTypes.OBJECT})
+    def get(self, request):
+        qs = EventArchive.objects.select_related("event__organization")
+        if request.query_params.get("status"):
+            qs = qs.filter(status=request.query_params["status"])
+        archives = [_archive_payload(a) for a in qs]
+        if request.query_params.get("due"):
+            archives = [a for a in archives if a["reviewDue"]]
+        return Response(archives)
+
+
+class AdminArchiveActionView(APIView):
+    """
+    Décision sur une archive. Corps : `{"action": "extend|hold|release|restore|delete", "days": 90}`.
+    `delete` répond 409 si l'organisation a un abonnement actif, a payé la conservation, ou si le délai de revue n'est pas atteint.
+    """
+    permission_classes = [IsAdminUser]
+
+    @extend_schema(tags=["Plateforme Admin"], summary="Décider du sort d'une archive", request=OpenApiTypes.OBJECT, responses={200: OpenApiTypes.OBJECT, 409: OpenApiTypes.OBJECT})
+    def post(self, request, pk):
+        archive = get_object_or_404(EventArchive.objects.select_related("event__organization"), pk=pk)
+        action = request.data.get("action")
+        try:
+            if action == "extend":
+                days = int(request.data.get("days", 0))
+                if days < 1:
+                    return Response({"detail": "`days` doit être >= 1."}, status=status.HTTP_400_BAD_REQUEST)
+                archive_service.extend_paid_retention(archive, days)
+            elif action == "hold":
+                archive_service.set_hold(archive, True)
+            elif action == "release":
+                archive_service.set_hold(archive, False)
+            elif action == "restore":
+                archive_service.restore_event(archive)
+            elif action == "delete":
+                archive_service.delete_archive(archive)
+            else:
+                return Response({"detail": "Action inconnue."}, status=status.HTTP_400_BAD_REQUEST)
+        except archive_service.ArchiveBlocked as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_409_CONFLICT)
+        except archive_service.ArchiveError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        archive.refresh_from_db()
+        return Response(_archive_payload(archive))
+
+
+class AdminArchiveExportView(APIView):
+    """Export du fichier d'archive CHIFFRÉ (pour le déplacer vers un autre stockage). Illisible sans ARCHIVE_ENCRYPTION_KEY."""
+    permission_classes = [IsAdminUser]
+
+    @extend_schema(tags=["Plateforme Admin"], summary="Exporter le fichier d'archive chiffré", responses={200: OpenApiTypes.BINARY})
+    def get(self, request, pk):
+        archive = get_object_or_404(EventArchive, pk=pk)
+        if archive.status == "deleted" or not archive.file:
+            return Response({"detail": "Aucun fichier à exporter."}, status=status.HTTP_404_NOT_FOUND)
+        from apps.participants.models import audit
+        audit("archive_exported", event_id=archive.event_id, detail=f"par {request.user.pk}")
+        return FileResponse(archive.file.open("rb"), as_attachment=True, filename=f"archive-{archive.event.slug}.npz.enc")

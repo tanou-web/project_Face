@@ -28,6 +28,8 @@ from apps.events.views import (
     EventDetailView,
     EventPhotosView,
     MyPhotosView,
+    MyPhotoDownloadView,
+    MyPhotosZipView,
 )
 from apps.events.admin_views import (
     AdminStatsView,
@@ -42,8 +44,13 @@ from apps.organizations.views import (
     TeamMembersView,
     TeamMemberDetailView,
     CreateTeamInvitationView,
+    AdminOrganizationListView,
+    AdminOrganizationSubscriptionView,
 )
 from apps.participants.views import (
+    ParticipantRecoverView,
+    LivenessChallengeView,
+    ParticipantConsentsView,
     ParticipantView,
     FaceReferenceView,
     ParticipantDeleteView,
@@ -51,6 +58,9 @@ from apps.participants.views import (
 from apps.media.views import (
     AdminMediaUploadView,
     AdminMediaDeleteView,
+    AdminArchiveListView,
+    AdminArchiveActionView,
+    AdminArchiveExportView,
 )
 
 # ==============================================================================
@@ -98,6 +108,11 @@ api_patterns = [
     path("auth/set-password/", SetPasswordFromTokenView.as_view(), name="auth-set-password"),
 
     # --- SaaS Multi-tenant : Gestion des Clients & Équipes (Flux WhatsApp) ---
+    path("admin/archives/", AdminArchiveListView.as_view(), name="admin-archives"),
+    path("admin/archives/<int:pk>/", AdminArchiveActionView.as_view(), name="admin-archive-action"),
+    path("admin/archives/<int:pk>/export/", AdminArchiveExportView.as_view(), name="admin-archive-export"),
+    path("admin/organizations/", AdminOrganizationListView.as_view(), name="admin-organizations"),
+    path("admin/organizations/<int:pk>/subscription/", AdminOrganizationSubscriptionView.as_view(), name="admin-organization-subscription"),
     path("admin/clients/create/", AdminCreateClientAccountView.as_view(), name="admin-client-create"),
     path("admin/team/", TeamMembersView.as_view(), name="admin-team-list"),
     path("admin/team/<int:pk>/", TeamMemberDetailView.as_view(), name="admin-team-member-delete"),
@@ -108,10 +123,15 @@ api_patterns = [
     path("events/<slug:slug>/", EventDetailView.as_view(), name="event-detail"),
     path("events/<slug:slug>/photos/", EventPhotosView.as_view(), name="event-photos"),
     path("events/<slug:slug>/my-photos/", MyPhotosView.as_view(), name="my-photos"),
+    path("events/<slug:slug>/my-photos/download/", MyPhotosZipView.as_view(), name="my-photos-zip"),
+    path("events/<slug:slug>/my-photos/<int:photo_id>/download/", MyPhotoDownloadView.as_view(), name="my-photo-download"),
 
     # --- Participants & Conformité RGPD ---
     path("participants/", ParticipantView.as_view(), name="participants"),
+    path("participants/liveness/challenge/", LivenessChallengeView.as_view(), name="liveness-challenge"),
+    path("participants/recover/", ParticipantRecoverView.as_view(), name="participant-recover"),
     path("participants/<int:pk>/face-reference/", FaceReferenceView.as_view(), name="face-reference"),
+    path("participants/<int:pk>/consents/", ParticipantConsentsView.as_view(), name="participant-consents"),
     path("participants/<int:pk>/", ParticipantDeleteView.as_view(), name="participant-delete"),
 
     # --- Administration Sécurisée & Médias (Multi-tenant) ---

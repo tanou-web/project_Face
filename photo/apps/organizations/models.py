@@ -7,6 +7,7 @@ Ce module implémente l'architecture d'isolation des données de la plateforme :
 3. `Invitation` : Le mécanisme d'onboarding sécurisé par lien WhatsApp à usage unique (Option B).
 """
 
+import math
 import secrets
 from datetime import timedelta
 from django.db import models
@@ -47,6 +48,16 @@ class Organization(models.Model):
         default=True,
         help_text="Accès actif à la plateforme (désactivable par l'administrateur système)"
     )
+    # --- Abonnement SaaS (géré par l'administrateur de la plateforme) ---
+    plan_name = models.CharField(max_length=50, blank=True, default="standard", help_text="Nom du forfait (libre)")
+    subscription_starts_at = models.DateTimeField(null=True, blank=True)
+    subscription_ends_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Fin d'accès de l'organisation. Vide = illimité (comptes historiques)."
+    )
+    max_events = models.PositiveIntegerField(null=True, blank=True, help_text="Quota d'événements (vide = illimité)")
+    max_photos = models.PositiveIntegerField(null=True, blank=True, help_text="Quota total de photos (vide = illimité)")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -72,6 +83,64 @@ class Organization(models.Model):
                 counter += 1
             self.slug = slug
         super().save(*args, **kwargs)
+
+    # ------------------------------------------------------------------
+    # Abonnement
+    # ------------------------------------------------------------------
+    @property
+    def has_access(self):
+        """Accès de gestion (connexion, upload, création d'événements) : compte actif ET abonnement non expiré."""
+        if not self.is_active:
+            return False
+        return self.subscription_ends_at is None or self.subscription_ends_at > timezone.now()
+
+    @property
+    def has_public_access(self):
+        """
+        Les galeries et les recherches des participants restent disponibles pendant une période de grâce
+        après l'expiration (SUBSCRIPTION_PUBLIC_GRACE_DAYS), pour que les invités puissent télécharger leurs photos.
+        """
+        if not self.is_active:
+            return False
+        if self.subscription_ends_at is None:
+            return True
+        grace = timedelta(days=getattr(settings, "SUBSCRIPTION_PUBLIC_GRACE_DAYS", 30))
+        return self.subscription_ends_at + grace > timezone.now()
+
+    @property
+    def days_remaining(self):
+        """Jours restants (None = illimité, 0 = expiré)."""
+        if self.subscription_ends_at is None:
+            return None
+        seconds = (self.subscription_ends_at - timezone.now()).total_seconds()
+        return max(0, math.ceil(seconds / 86400))
+
+    def activate_days(self, days, plan_name=None):
+        """
+        Ajoute `days` jours d'accès. Si l'abonnement est encore valide, les jours s'ajoutent à la date de fin ;
+        s'il est expiré (ou illimité), le compteur repart de maintenant.
+        """
+        now = timezone.now()
+        base = self.subscription_ends_at if (self.subscription_ends_at and self.subscription_ends_at > now) else now
+        if self.subscription_starts_at is None or self.subscription_ends_at is None or self.subscription_ends_at <= now:
+            self.subscription_starts_at = now
+        self.subscription_ends_at = base + timedelta(days=int(days))
+        self.is_active = True
+        if plan_name:
+            self.plan_name = plan_name
+        self.save()
+        return self
+
+    @staticmethod
+    def publicly_visible_filter(prefix="organization"):
+        """Filtre Q à appliquer à un queryset d'événements pour ne garder que ceux dont l'organisation est visible du public."""
+        from django.db.models import Q
+        grace = timedelta(days=getattr(settings, "SUBSCRIPTION_PUBLIC_GRACE_DAYS", 30))
+        limit = timezone.now() - grace
+        return Q(**{f"{prefix}__isnull": True}) | (
+            Q(**{f"{prefix}__is_active": True})
+            & (Q(**{f"{prefix}__subscription_ends_at__isnull": True}) | Q(**{f"{prefix}__subscription_ends_at__gt": limit}))
+        )
 
     def get_user_role(self, user):
         """

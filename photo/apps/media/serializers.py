@@ -20,6 +20,24 @@ class SingleFileUploadSerializer(serializers.Serializer):
     file = serializers.FileField(help_text="Fichier image source (JPEG, PNG ou WEBP)")
 
 
+class FaceReferenceUploadSerializer(serializers.Serializer):
+    """Selfie de référence + consentements explicites (le consentement biométrique est obligatoire)."""
+    file = serializers.FileField(help_text="Selfie (JPEG, PNG ou WEBP, 10 Mo max). Détruit après extraction de l'empreinte.")
+    consentBiometric = serializers.BooleanField(help_text="OBLIGATOIRE : consentement au traitement du visage")
+    consentImage = serializers.BooleanField(required=False, help_text="Optionnel : droit à l'image")
+    consentGallery = serializers.BooleanField(required=False, help_text="Optionnel : publication en galerie")
+    challengeId = serializers.CharField(help_text="Identifiant du défi de vivacité (POST /participants/liveness/challenge/)")
+    turnFile = serializers.FileField(help_text="2e image : visage tourné dans la direction demandée par le défi (image non miroitée)")
+
+
+class RecoverTokenSerializer(serializers.Serializer):
+    """Récupération du jeton d'accès par selfie."""
+    phone = serializers.CharField(help_text="Numéro du participant (+226...)")
+    file = serializers.FileField(help_text="Selfie de vérification, de face")
+    challengeId = serializers.CharField(help_text="Identifiant du défi de vivacité")
+    turnFile = serializers.FileField(help_text="2e image : visage tourné dans la direction demandée (image non miroitée)")
+
+
 class MultiFileUploadSerializer(serializers.Serializer):
     """
     Validation pour le téléversement simultané d'une série de photos (champ 'files').

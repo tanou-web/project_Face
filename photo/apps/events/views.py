@@ -10,6 +10,12 @@ Ce module implémente :
 """
 
 import logging
+import os
+import tempfile
+import zipfile
+from django.conf import settings
+from django.http import FileResponse
+from django.urls import reverse
 from rest_framework import generics, status
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -22,8 +28,10 @@ from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiTypes
 from apps.events.models import Event
 from apps.events.serializers import EventListSerializer, EventDetailSerializer, PhotoItemSerializer, EventPatchSerializer
 from apps.media.serializers import MyPhotosResponseSerializer
-from apps.participants.models import Participant, FaceReference, PhotoMatch
+from apps.participants.models import Participant, FaceReference, PhotoMatch, EventParticipation
+from apps.organizations.models import Organization
 from apps.participants.utils import normalize_phone
+from apps.faces.queue import enqueue
 from apps.faces.tasks import match_participant_to_event
 
 logger = logging.getLogger(__name__)
@@ -101,7 +109,7 @@ class EventListView(generics.ListAPIView):
     permission_classes = [AllowAny]
 
     def get_queryset(self):
-        qs = Event.objects.filter(status="en_ligne")
+        qs = Event.objects.filter(Organization.publicly_visible_filter(), status="en_ligne")
         org_slug = self.request.query_params.get("org")
         if org_slug:
             qs = qs.filter(organization__slug=org_slug)
@@ -128,7 +136,7 @@ class EventDetailView(APIView):
         responses={200: EventDetailSerializer}
     )
     def get(self, request, slug):
-        event = get_object_or_404(Event, slug=slug)
+        event = get_object_or_404(Event.objects.filter(Organization.publicly_visible_filter()), slug=slug)
         serializer = EventDetailSerializer(event, context={"request": request})
         return Response(serializer.data)
 
@@ -196,7 +204,7 @@ class EventPhotosView(APIView):
         responses={200: PhotoItemSerializer(many=True)}
     )
     def get(self, request, slug):
-        event = get_object_or_404(Event, slug=slug)
+        event = get_object_or_404(Event.objects.filter(Organization.publicly_visible_filter()), slug=slug)
         photos = event.photos.filter(is_public=True).order_by("-created_at")
         serializer = PhotoItemSerializer(photos, many=True, context={"request": request})
         return Response(serializer.data)
@@ -249,44 +257,105 @@ class MyPhotosView(APIView):
         responses={200: MyPhotosResponseSerializer}
     )
     def get(self, request, slug):
-        event = get_object_or_404(Event, slug=slug)
+        event = _get_searchable_event(slug)
         participant = find_participant_for_photos(request)
         if not participant:
             return Response({"status": "no_reference", "photos": []})
 
-        # 1. Vérifie si le participant doit d'abord soumettre son selfie
-        if participant.match_status == "no_reference":
-            if FaceReference.objects.filter(participant=participant).exists():
-                participant.match_status = "pending"
-                participant.save()
-            else:
-                return Response({"status": "no_reference", "photos": []})
+        # Le participant doit s'être inscrit (scan) pour CET événement
+        participation = EventParticipation.objects.filter(participant=participant, event=event).first()
+        if not participation or not FaceReference.objects.filter(participant=participant).exists():
+            return Response({"status": "no_reference", "photos": []})
 
-        # 2. Si le matching est en attente, tente une réconciliation immédiate
-        if participant.match_status == "pending":
-            if FaceReference.objects.filter(participant=participant).exists():
-                try:
-                    match_participant_to_event(participant.id, event.slug)
-                    participant.refresh_from_db()
-                except Exception as e:
-                    logger.warning(f"Matching direct en attente: {e}")
-            if participant.match_status == "pending":
-                return Response({"status": "pending", "photos": []})
+        if participation.match_status == "pending":
+            # Re-planifie le calcul (au cas où le worker était indisponible) sans jamais l'exécuter dans la requête web
+            try:
+                enqueue(match_participant_to_event, participant.id, event.slug)
+            except Exception as e:
+                logger.error(f"Matching non planifiable (Celery/Redis indisponible): {e}")
+            return Response({"status": "pending", "photos": []})
 
-        # 3. Statut 'ready' : renvoie la sélection des photos reconnues
-        matches = PhotoMatch.objects.filter(
+        # Statut 'ready' : uniquement les photos PUBLIQUES de cet événement où le participant apparaît
+        matches = _matched_photos(participant, event)
+        photos = []
+        for photo in matches:
+            preview = photo.thumbnail or photo.file
+            photos.append({
+                "id": str(photo.id),
+                # `src` = miniature (aperçu). L'original n'est servi que via l'endpoint authentifié `downloadUrl`.
+                "src": request.build_absolute_uri(preview.url) if preview else "",
+                "legend": photo.legend,
+                "isPublic": photo.is_public,
+                "downloadUrl": request.build_absolute_uri(
+                    reverse("my-photo-download", kwargs={"slug": event.slug, "photo_id": photo.id})
+                ),
+            })
+
+        return Response({"status": "ready", "photos": photos, "zipUrl": request.build_absolute_uri(reverse("my-photos-zip", kwargs={"slug": event.slug}))})
+
+
+def _get_searchable_event(slug):
+    """Événement consultable par un participant : organisation visible et événement non encore publié exclu."""
+    qs = Event.objects.filter(Organization.publicly_visible_filter()).exclude(status="traitement")
+    return get_object_or_404(qs, slug=slug)
+
+
+def _matched_photos(participant, event):
+    return [
+        m.photo for m in PhotoMatch.objects.filter(
             participant=participant,
             photo__event=event,
+            photo__is_public=True,
         ).select_related("photo").order_by("-photo__created_at")
+    ]
 
-        photos = [
-            {
-                "id": str(m.photo.id),
-                "src": request.build_absolute_uri(m.photo.file.url) if m.photo.file else "",
-                "legend": m.photo.legend,
-                "isPublic": m.photo.is_public,
-            }
-            for m in matches
-        ]
 
-        return Response({"status": "ready", "photos": photos})
+class MyPhotoDownloadView(APIView):
+    """Téléchargement authentifié d'UNE photo originale reconnue pour le participant (jamais d'URL de stockage exposée)."""
+    permission_classes = [AllowAny]
+    throttle_scope = "download"
+
+    @extend_schema(operation_id="events_my_photo_download", tags=["Participants"], summary="Télécharger une de mes photos (original)", responses={200: OpenApiTypes.BINARY})
+    def get(self, request, slug, photo_id):
+        event = _get_searchable_event(slug)
+        participant = find_participant_for_photos(request)
+        if not participant:
+            return Response({"detail": "Accès refusé."}, status=status.HTTP_403_FORBIDDEN)
+        match = PhotoMatch.objects.filter(
+            participant=participant, photo_id=photo_id, photo__event=event, photo__is_public=True
+        ).select_related("photo").first()
+        if not match:
+            return Response({"detail": "Photo introuvable."}, status=status.HTTP_404_NOT_FOUND)
+        photo = match.photo
+        ext = os.path.splitext(photo.file.name)[1] or ".jpg"
+        return FileResponse(photo.file.open("rb"), as_attachment=True, filename=f"{event.slug}-{photo.id}{ext}")
+
+
+class MyPhotosZipView(APIView):
+    """Archive ZIP des photos du participant pour l'événement (plafonnée pour ne pas saturer le serveur web)."""
+    permission_classes = [AllowAny]
+    throttle_scope = "download"
+
+    @extend_schema(operation_id="events_my_photos_zip", tags=["Participants"], summary="Télécharger toutes mes photos (ZIP)", responses={200: OpenApiTypes.BINARY})
+    def get(self, request, slug):
+        event = _get_searchable_event(slug)
+        participant = find_participant_for_photos(request)
+        if not participant:
+            return Response({"detail": "Accès refusé."}, status=status.HTTP_403_FORBIDDEN)
+        photos = _matched_photos(participant, event)
+        if not photos:
+            return Response({"detail": "Aucune photo."}, status=status.HTTP_404_NOT_FOUND)
+        limit = settings.DOWNLOAD_ZIP_MAX_PHOTOS
+        if len(photos) > limit:
+            return Response(
+                {"detail": f"Trop de photos pour un ZIP ({len(photos)} > {limit}). Téléchargez-les une par une."},
+                status=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            )
+        buffer = tempfile.SpooledTemporaryFile(max_size=50 * 1024 * 1024)
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+            for photo in photos:
+                ext = os.path.splitext(photo.file.name)[1] or ".jpg"
+                with photo.file.open("rb") as source:
+                    archive.writestr(f"{event.slug}-{photo.id}{ext}", source.read())
+        buffer.seek(0)
+        return FileResponse(buffer, as_attachment=True, filename=f"{event.slug}-mes-photos.zip", content_type="application/zip")

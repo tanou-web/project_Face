@@ -111,3 +111,19 @@ Après configuration, vos endpoints doivent :
 
 ### **Les liens sont en http:// au lieu de https://**
 → Vérifiez que `SECURE_PROXY_SSL_HEADER` est dans `settings.py`
+
+## Variables SaaS / conformité (ajoutées)
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `DJANGO_SECRET_KEY` | — | **Obligatoire** si `DJANGO_DEBUG=False` (le serveur refuse de démarrer sinon) |
+| `DJANGO_ALLOWED_HOSTS` | — | **Obligatoire** en production, sans `*` |
+| `DJANGO_DEBUG` | `False` | Mettre `True` uniquement en local |
+| `SUBSCRIPTION_PUBLIC_GRACE_DAYS` | 30 | Jours de consultation publique après expiration d'un abonnement |
+| `BIOMETRIC_RETENTION_DAYS` | 30 | Archivage (compression + chiffrement) des empreintes N jours après la date de l'événement |
+| `ARCHIVE_REVIEW_DAYS` | 150 | Délai (~5 mois) avant qu'une décision soit possible sur une archive |
+| `ARCHIVE_ENCRYPTION_KEY` | — | **Obligatoire pour archiver.** `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` — à sauvegarder hors du serveur, sans elle les archives sont illisibles |
+| `CONSENT_TEXT_VERSION` | v1 | Version du texte de consentement (à incrémenter à chaque changement) |
+| `FACE_MATCH_THRESHOLD` / `FACE_RECOVERY_THRESHOLD` | 0.40 / 0.55 | Seuils de similarité (à calibrer) |
+
+Le worker Celery doit tourner avec `-B` (planificateur) pour l'archivage automatique : voir `Procfile`.

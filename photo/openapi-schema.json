@@ -6,6 +6,152 @@
         "description": "Documentation interactive de l'API backend Django REST Framework pour la plateforme événementielle avec reconnaissance faciale (Burkina Faso).\n\nFonctionnalités principales :\n- Gestion des événements et galeries médias\n- Upsert des participants via numéro WhatsApp\n- Ingestion sécurisée de selfie de référence & matching facial 512D\n- Endpoints RGPD de suppression et droit à l'oubli\n- Administration sécurisée via token JWT"
     },
     "paths": {
+        "/admin/archives/": {
+            "get": {
+                "operationId": "admin_archives_retrieve",
+                "description": "Liste des archives avec leur état de décision (filtres : ?status=archived&due=1).",
+                "summary": "Lister les archives d'événements",
+                "tags": [
+                    "Plateforme Admin"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/admin/archives/{id}/": {
+            "post": {
+                "operationId": "admin_archives_create",
+                "description": "Décision sur une archive. Corps : `{\"action\": \"extend|hold|release|restore|delete\", \"days\": 90}`.\n`delete` répond 409 si l'organisation a un abonnement actif, a payé la conservation, ou si le délai de revue n'est pas atteint.",
+                "summary": "Décider du sort d'une archive",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Plateforme Admin"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "additionalProperties": {}
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "type": "object",
+                                "additionalProperties": {}
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "type": "object",
+                                "additionalProperties": {}
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/admin/archives/{id}/export/": {
+            "get": {
+                "operationId": "admin_archives_export_retrieve",
+                "description": "Export du fichier d'archive CHIFFRÉ (pour le déplacer vers un autre stockage). Illisible sans ARCHIVE_ENCRYPTION_KEY.",
+                "summary": "Exporter le fichier d'archive chiffré",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Plateforme Admin"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
         "/admin/clients/create/": {
             "post": {
                 "operationId": "admin_clients_create_create",
@@ -301,7 +447,7 @@
             },
             "post": {
                 "operationId": "admin_events_media_create",
-                "description": "Téléversement d'une ou plusieurs photos pour un événement (champ `files`).\nPour chaque fichier :\n1. Enregistre le média original.\n2. Crée la miniature Pillow (400x400 max) avec correction EXIF.\n3. Détecte tous les visages et génère les embeddings 512D (`FaceIndex`).\n4. Actualise automatiquement le matching pour les participants déjà inscrits.",
+                "description": "Téléversement d'une ou plusieurs photos pour un événement (champ `files`).\nPour chaque fichier :\n1. Enregistre le média original.\n2. Crée la miniature Pillow (400x400 max) avec correction EXIF.\n3. Met en file l'extraction des visages et des embeddings 512D (`FaceIndex`).\n4. Actualise le matching en tâche de fond pour les participants déjà inscrits.",
                 "summary": "Upload multiple de photos avec indexation faciale",
                 "parameters": [
                     {
@@ -352,6 +498,17 @@
                         "description": ""
                     },
                     "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "503": {
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -452,6 +609,97 @@
                 "tags": [
                     "Administration"
                 ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/admin/organizations/": {
+            "get": {
+                "operationId": "admin_organizations_retrieve",
+                "description": "Tableau de bord plateforme : toutes les organisations clientes avec leur état d'abonnement.",
+                "summary": "Lister les organisations clientes et leur abonnement",
+                "tags": [
+                    "Plateforme Admin"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/admin/organizations/{id}/subscription/": {
+            "post": {
+                "operationId": "admin_organizations_subscription_create",
+                "description": "Prolonger, suspendre ou régler les quotas d'une organisation (réservé à l'administrateur plateforme).",
+                "summary": "Gérer l'abonnement d'une organisation",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Plateforme Admin"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OrganizationSubscriptionRequest"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OrganizationSubscriptionRequest"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OrganizationSubscriptionRequest"
+                            }
+                        }
+                    }
+                },
                 "security": [
                     {
                         "jwtAuth": []
@@ -644,6 +892,152 @@
                                 "schema": {
                                     "type": "object",
                                     "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/archives/": {
+            "get": {
+                "operationId": "api_v1_admin_archives_retrieve",
+                "description": "Liste des archives avec leur état de décision (filtres : ?status=archived&due=1).",
+                "summary": "Lister les archives d'événements",
+                "tags": [
+                    "Plateforme Admin"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/archives/{id}/": {
+            "post": {
+                "operationId": "api_v1_admin_archives_create",
+                "description": "Décision sur une archive. Corps : `{\"action\": \"extend|hold|release|restore|delete\", \"days\": 90}`.\n`delete` répond 409 si l'organisation a un abonnement actif, a payé la conservation, ou si le délai de revue n'est pas atteint.",
+                "summary": "Décider du sort d'une archive",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Plateforme Admin"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "type": "object",
+                                "additionalProperties": {}
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "type": "object",
+                                "additionalProperties": {}
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "type": "object",
+                                "additionalProperties": {}
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/archives/{id}/export/": {
+            "get": {
+                "operationId": "api_v1_admin_archives_export_retrieve",
+                "description": "Export du fichier d'archive CHIFFRÉ (pour le déplacer vers un autre stockage). Illisible sans ARCHIVE_ENCRYPTION_KEY.",
+                "summary": "Exporter le fichier d'archive chiffré",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Plateforme Admin"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
                                 }
                             }
                         },
@@ -947,7 +1341,7 @@
             },
             "post": {
                 "operationId": "api_v1_admin_events_media_create",
-                "description": "Téléversement d'une ou plusieurs photos pour un événement (champ `files`).\nPour chaque fichier :\n1. Enregistre le média original.\n2. Crée la miniature Pillow (400x400 max) avec correction EXIF.\n3. Détecte tous les visages et génère les embeddings 512D (`FaceIndex`).\n4. Actualise automatiquement le matching pour les participants déjà inscrits.",
+                "description": "Téléversement d'une ou plusieurs photos pour un événement (champ `files`).\nPour chaque fichier :\n1. Enregistre le média original.\n2. Crée la miniature Pillow (400x400 max) avec correction EXIF.\n3. Met en file l'extraction des visages et des embeddings 512D (`FaceIndex`).\n4. Actualise le matching en tâche de fond pour les participants déjà inscrits.",
                 "summary": "Upload multiple de photos avec indexation faciale",
                 "parameters": [
                     {
@@ -998,6 +1392,17 @@
                         "description": ""
                     },
                     "400": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "503": {
                         "content": {
                             "application/json": {
                                 "schema": {
@@ -1098,6 +1503,97 @@
                 "tags": [
                     "Administration"
                 ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/organizations/": {
+            "get": {
+                "operationId": "api_v1_admin_organizations_retrieve",
+                "description": "Tableau de bord plateforme : toutes les organisations clientes avec leur état d'abonnement.",
+                "summary": "Lister les organisations clientes et leur abonnement",
+                "tags": [
+                    "Plateforme Admin"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/admin/organizations/{id}/subscription/": {
+            "post": {
+                "operationId": "api_v1_admin_organizations_subscription_create",
+                "description": "Prolonger, suspendre ou régler les quotas d'une organisation (réservé à l'administrateur plateforme).",
+                "summary": "Gérer l'abonnement d'une organisation",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Plateforme Admin"
+                ],
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OrganizationSubscriptionRequest"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OrganizationSubscriptionRequest"
+                            }
+                        },
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/OrganizationSubscriptionRequest"
+                            }
+                        }
+                    }
+                },
                 "security": [
                     {
                         "jwtAuth": []
@@ -1757,6 +2253,98 @@
                 }
             }
         },
+        "/api/v1/events/{slug}/my-photos/{photo_id}/download/": {
+            "get": {
+                "operationId": "events_my_photo_download",
+                "description": "Téléchargement authentifié d'UNE photo originale reconnue pour le participant (jamais d'URL de stockage exposée).",
+                "summary": "Télécharger une de mes photos (original)",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "photo_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "slug",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Participants"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    },
+                    {}
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/events/{slug}/my-photos/download/": {
+            "get": {
+                "operationId": "events_my_photos_zip",
+                "description": "Archive ZIP des photos du participant pour l'événement (plafonnée pour ne pas saturer le serveur web).",
+                "summary": "Télécharger toutes mes photos (ZIP)",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "slug",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Participants"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    },
+                    {}
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
         "/api/v1/events/{slug}/photos/": {
             "get": {
                 "operationId": "api_v1_events_photos_list",
@@ -1926,6 +2514,48 @@
                 }
             }
         },
+        "/api/v1/participants/{id}/consents/": {
+            "get": {
+                "operationId": "api_v1_participants_consents_retrieve",
+                "description": "Historique des consentements du participant (lecture avec son jeton).",
+                "summary": "Historique de mes consentements",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Participants"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    },
+                    {}
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
         "/api/v1/participants/{id}/face-reference/": {
             "post": {
                 "operationId": "api_v1_participants_face_reference_create",
@@ -1947,7 +2577,8 @@
                         "schema": {
                             "type": "string"
                         },
-                        "description": "Slug de l'événement concerné pour le matching ciblé"
+                        "description": "Slug de l'événement (obligatoire) : le selfie n'est comparé qu'aux photos de cet événement",
+                        "required": true
                     },
                     {
                         "in": "path",
@@ -1965,12 +2596,12 @@
                     "content": {
                         "multipart/form-data": {
                             "schema": {
-                                "$ref": "#/components/schemas/SingleFileUploadRequest"
+                                "$ref": "#/components/schemas/FaceReferenceUploadRequest"
                             }
                         },
                         "application/x-www-form-urlencoded": {
                             "schema": {
-                                "$ref": "#/components/schemas/SingleFileUploadRequest"
+                                "$ref": "#/components/schemas/FaceReferenceUploadRequest"
                             }
                         }
                     },
@@ -2018,6 +2649,28 @@
                             }
                         },
                         "description": ""
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
                     }
                 }
             },
@@ -2054,6 +2707,95 @@
                                 "schema": {
                                     "type": "object",
                                     "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/participants/liveness/challenge/": {
+            "post": {
+                "operationId": "api_v1_participants_liveness_challenge_create",
+                "description": "À appeler avant un scan ou une récupération de jeton. Retourne `challengeId` et `direction` (`left` ou `right`). L'application demande une image de face (`file`) puis une image où la personne a tourné la tête dans cette direction (`turnFile`), toutes deux NON miroitées. Le défi est à usage unique et expire (`expiresIn` secondes).",
+                "summary": "Obtenir un défi de vivacité",
+                "tags": [
+                    "Participants"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    },
+                    {}
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/api/v1/participants/recover/": {
+            "post": {
+                "operationId": "api_v1_participants_recover_create",
+                "description": "Pour un participant déjà scanné : `POST /participants/` ne renvoie plus son jeton. Il envoie son numéro et un selfie ; si le visage correspond (seuil strict), un nouveau jeton est émis et l'ancien est invalidé. Limité à 5 essais par minute.",
+                "summary": "Récupérer son jeton d'accès par selfie",
+                "tags": [
+                    "Participants"
+                ],
+                "requestBody": {
+                    "content": {
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/RecoverTokenRequest"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/RecoverTokenRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    },
+                    {}
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Participant"
                                 }
                             }
                         },
@@ -2532,6 +3274,98 @@
                 }
             }
         },
+        "/events/{slug}/my-photos/{photo_id}/download/": {
+            "get": {
+                "operationId": "events_my_photo_download_2",
+                "description": "Téléchargement authentifié d'UNE photo originale reconnue pour le participant (jamais d'URL de stockage exposée).",
+                "summary": "Télécharger une de mes photos (original)",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "photo_id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    },
+                    {
+                        "in": "path",
+                        "name": "slug",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Participants"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    },
+                    {}
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/events/{slug}/my-photos/download/": {
+            "get": {
+                "operationId": "events_my_photos_zip_2",
+                "description": "Archive ZIP des photos du participant pour l'événement (plafonnée pour ne pas saturer le serveur web).",
+                "summary": "Télécharger toutes mes photos (ZIP)",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "slug",
+                        "schema": {
+                            "type": "string"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Participants"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    },
+                    {}
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "string",
+                                    "format": "binary"
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
         "/events/{slug}/photos/": {
             "get": {
                 "operationId": "events_photos_list",
@@ -2701,6 +3535,48 @@
                 }
             }
         },
+        "/participants/{id}/consents/": {
+            "get": {
+                "operationId": "participants_consents_retrieve",
+                "description": "Historique des consentements du participant (lecture avec son jeton).",
+                "summary": "Historique de mes consentements",
+                "parameters": [
+                    {
+                        "in": "path",
+                        "name": "id",
+                        "schema": {
+                            "type": "integer"
+                        },
+                        "required": true
+                    }
+                ],
+                "tags": [
+                    "Participants"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    },
+                    {}
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
         "/participants/{id}/face-reference/": {
             "post": {
                 "operationId": "participants_face_reference_create",
@@ -2722,7 +3598,8 @@
                         "schema": {
                             "type": "string"
                         },
-                        "description": "Slug de l'événement concerné pour le matching ciblé"
+                        "description": "Slug de l'événement (obligatoire) : le selfie n'est comparé qu'aux photos de cet événement",
+                        "required": true
                     },
                     {
                         "in": "path",
@@ -2740,12 +3617,12 @@
                     "content": {
                         "multipart/form-data": {
                             "schema": {
-                                "$ref": "#/components/schemas/SingleFileUploadRequest"
+                                "$ref": "#/components/schemas/FaceReferenceUploadRequest"
                             }
                         },
                         "application/x-www-form-urlencoded": {
                             "schema": {
-                                "$ref": "#/components/schemas/SingleFileUploadRequest"
+                                "$ref": "#/components/schemas/FaceReferenceUploadRequest"
                             }
                         }
                     },
@@ -2793,6 +3670,28 @@
                             }
                         },
                         "description": ""
+                    },
+                    "404": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "409": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
                     }
                 }
             },
@@ -2829,6 +3728,95 @@
                                 "schema": {
                                     "type": "object",
                                     "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    },
+                    "403": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/participants/liveness/challenge/": {
+            "post": {
+                "operationId": "participants_liveness_challenge_create",
+                "description": "À appeler avant un scan ou une récupération de jeton. Retourne `challengeId` et `direction` (`left` ou `right`). L'application demande une image de face (`file`) puis une image où la personne a tourné la tête dans cette direction (`turnFile`), toutes deux NON miroitées. Le défi est à usage unique et expire (`expiresIn` secondes).",
+                "summary": "Obtenir un défi de vivacité",
+                "tags": [
+                    "Participants"
+                ],
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    },
+                    {}
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "type": "object",
+                                    "additionalProperties": {}
+                                }
+                            }
+                        },
+                        "description": ""
+                    }
+                }
+            }
+        },
+        "/participants/recover/": {
+            "post": {
+                "operationId": "participants_recover_create",
+                "description": "Pour un participant déjà scanné : `POST /participants/` ne renvoie plus son jeton. Il envoie son numéro et un selfie ; si le visage correspond (seuil strict), un nouveau jeton est émis et l'ancien est invalidé. Limité à 5 essais par minute.",
+                "summary": "Récupérer son jeton d'accès par selfie",
+                "tags": [
+                    "Participants"
+                ],
+                "requestBody": {
+                    "content": {
+                        "multipart/form-data": {
+                            "schema": {
+                                "$ref": "#/components/schemas/RecoverTokenRequest"
+                            }
+                        },
+                        "application/x-www-form-urlencoded": {
+                            "schema": {
+                                "$ref": "#/components/schemas/RecoverTokenRequest"
+                            }
+                        }
+                    },
+                    "required": true
+                },
+                "security": [
+                    {
+                        "jwtAuth": []
+                    },
+                    {
+                        "cookieAuth": []
+                    },
+                    {}
+                ],
+                "responses": {
+                    "200": {
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/Participant"
                                 }
                             }
                         },
@@ -2951,6 +3939,28 @@
                         "default": "",
                         "description": "Numéro WhatsApp du client (+226...)",
                         "maxLength": 35
+                    },
+                    "activeDays": {
+                        "type": "integer",
+                        "maximum": 3650,
+                        "minimum": 1,
+                        "description": "Nombre de jours d'accès accordés (vide = illimité)"
+                    },
+                    "planName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "default": "standard",
+                        "maxLength": 50
+                    },
+                    "maxEvents": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "nullable": true
+                    },
+                    "maxPhotos": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "nullable": true
                     }
                 },
                 "required": [
@@ -3023,7 +4033,7 @@
             },
             "EventCreateRequest": {
                 "type": "object",
-                "description": "Validation pour la création d'un événement par un 'owner' ou 'manager' de l'organisation.\nApplique des valeurs par défaut sécurisées (statut 'traitement' pour masquer l'événement\ntant que les photos ne sont pas prêtes).",
+                "description": "Validation pour la création d'un événement par un 'owner' ou 'manager' de l'organisation.\nApplique des valeurs par défaut sécurisées (statut 'traitement' pour masquer l'événement\ntant que les photos ne sont pas prêtes).\nLe slug est optionnel : s'il n'est pas fourni, il sera généré automatiquement.",
                 "properties": {
                     "name": {
                         "type": "string",
@@ -3033,7 +4043,6 @@
                     },
                     "slug": {
                         "type": "string",
-                        "minLength": 1,
                         "maxLength": 50,
                         "pattern": "^[-a-zA-Z0-9_]+$"
                     },
@@ -3227,7 +4236,6 @@
                     "participants",
                     "photos",
                     "photosCount",
-                    "slug",
                     "tagline",
                     "theme",
                     "video"
@@ -3344,7 +4352,6 @@
                     "participants",
                     "photos",
                     "photosCount",
-                    "slug",
                     "tagline",
                     "theme",
                     "video"
@@ -3367,6 +4374,45 @@
                 ],
                 "type": "string",
                 "description": "* `en_ligne` - En ligne\n* `traitement` - Traitement\n* `archive` - Archive"
+            },
+            "FaceReferenceUploadRequest": {
+                "type": "object",
+                "description": "Selfie de référence + consentements explicites (le consentement biométrique est obligatoire).",
+                "properties": {
+                    "file": {
+                        "type": "string",
+                        "format": "binary",
+                        "description": "Selfie (JPEG, PNG ou WEBP, 10 Mo max). Détruit après extraction de l'empreinte."
+                    },
+                    "consentBiometric": {
+                        "type": "boolean",
+                        "description": "OBLIGATOIRE : consentement au traitement du visage"
+                    },
+                    "consentImage": {
+                        "type": "boolean",
+                        "description": "Optionnel : droit à l'image"
+                    },
+                    "consentGallery": {
+                        "type": "boolean",
+                        "description": "Optionnel : publication en galerie"
+                    },
+                    "challengeId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Identifiant du défi de vivacité (POST /participants/liveness/challenge/)"
+                    },
+                    "turnFile": {
+                        "type": "string",
+                        "format": "binary",
+                        "description": "2e image : visage tourné dans la direction demandée par le défi (image non miroitée)"
+                    }
+                },
+                "required": [
+                    "challengeId",
+                    "consentBiometric",
+                    "file",
+                    "turnFile"
+                ]
             },
             "MultiFileUploadRequest": {
                 "type": "object",
@@ -3420,9 +4466,39 @@
                 "type": "string",
                 "description": "* `no_reference` - no_reference\n* `pending` - pending\n* `ready` - ready"
             },
+            "OrganizationSubscriptionRequest": {
+                "type": "object",
+                "description": "Mise à jour d'abonnement par l'administrateur de la plateforme.",
+                "properties": {
+                    "addDays": {
+                        "type": "integer",
+                        "maximum": 3650,
+                        "minimum": 1,
+                        "description": "Ajoute ces jours à l'abonnement"
+                    },
+                    "planName": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 50
+                    },
+                    "maxEvents": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "nullable": true
+                    },
+                    "maxPhotos": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "nullable": true
+                    },
+                    "isActive": {
+                        "type": "boolean",
+                        "description": "Suspendre (false) ou réactiver (true) l'organisation"
+                    }
+                }
+            },
             "OrganizationSummary": {
                 "type": "object",
-                "description": "Sérialiseur concis présentant la fiche d'une organisation.\nUtilisé dans les réponses de profil pour identifier l'espace de travail actif du client.",
                 "properties": {
                     "id": {
                         "type": "integer",
@@ -3430,42 +4506,82 @@
                     },
                     "name": {
                         "type": "string",
-                        "description": "Nom commercial de l'organisation ou de l'agence photo",
-                        "maxLength": 200
+                        "readOnly": true,
+                        "description": "Nom commercial de l'organisation ou de l'agence photo"
                     },
                     "slug": {
                         "type": "string",
-                        "maxLength": 220,
+                        "readOnly": true,
                         "pattern": "^[-a-zA-Z0-9_]+$"
                     },
                     "description": {
-                        "type": "string"
+                        "type": "string",
+                        "readOnly": true
                     },
                     "website": {
                         "type": "string",
                         "format": "uri",
-                        "nullable": true,
-                        "maxLength": 200
+                        "readOnly": true,
+                        "nullable": true
                     },
                     "phone": {
                         "type": "string",
-                        "maxLength": 35
+                        "readOnly": true
                     },
                     "is_active": {
                         "type": "boolean",
+                        "readOnly": true,
                         "description": "Accès actif à la plateforme (désactivable par l'administrateur système)"
                     },
                     "created_at": {
                         "type": "string",
                         "format": "date-time",
                         "readOnly": true
+                    },
+                    "plan_name": {
+                        "type": "string",
+                        "readOnly": true,
+                        "description": "Nom du forfait (libre)"
+                    },
+                    "subscription_ends_at": {
+                        "type": "string",
+                        "format": "date-time",
+                        "readOnly": true,
+                        "nullable": true,
+                        "description": "Fin d'accès de l'organisation. Vide = illimité (comptes historiques)."
+                    },
+                    "days_remaining": {
+                        "type": "integer",
+                        "readOnly": true,
+                        "nullable": true
+                    },
+                    "max_events": {
+                        "type": "integer",
+                        "readOnly": true,
+                        "nullable": true,
+                        "description": "Quota d'événements (vide = illimité)"
+                    },
+                    "max_photos": {
+                        "type": "integer",
+                        "readOnly": true,
+                        "nullable": true,
+                        "description": "Quota total de photos (vide = illimité)"
                     }
                 },
                 "required": [
                     "created_at",
+                    "days_remaining",
+                    "description",
                     "id",
+                    "is_active",
+                    "max_events",
+                    "max_photos",
                     "name",
-                    "slug"
+                    "phone",
+                    "plan_name",
+                    "slug",
+                    "subscription_ends_at",
+                    "website"
                 ]
             },
             "Participant": {
@@ -3649,6 +4765,38 @@
                     "id",
                     "isPublic",
                     "src"
+                ]
+            },
+            "RecoverTokenRequest": {
+                "type": "object",
+                "description": "Récupération du jeton d'accès par selfie.",
+                "properties": {
+                    "phone": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Numéro du participant (+226...)"
+                    },
+                    "file": {
+                        "type": "string",
+                        "format": "binary",
+                        "description": "Selfie de vérification, de face"
+                    },
+                    "challengeId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Identifiant du défi de vivacité"
+                    },
+                    "turnFile": {
+                        "type": "string",
+                        "format": "binary",
+                        "description": "2e image : visage tourné dans la direction demandée (image non miroitée)"
+                    }
+                },
+                "required": [
+                    "challengeId",
+                    "file",
+                    "phone",
+                    "turnFile"
                 ]
             },
             "RoleEnum": {
